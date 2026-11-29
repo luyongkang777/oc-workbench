@@ -7,6 +7,7 @@
  */
 
 import { useEffect, useState } from 'react'
+import { reasoningVariants } from './reasoningVariants'
 
 import type { ModelInfo } from '../api/chat'
 import { useRouterConfig } from '../hooks/useRouterConfig'
@@ -141,7 +142,8 @@ export default function RouterPanel({ root, models, onClose, onApplied }: Props)
             const selected = draft[role]
             const index = modelIndex(models, selected)
             const model = index ? models[Number(index)] : undefined
-            const variants = model?.variants ?? []
+            // 与顶栏一致：模型没声明档位时按家族兜底，别把下拉禁死
+            const variants = reasoningVariants(model)
             return (
               <div className="router-row" key={role}>
                 <span className="router-role" title={ROUTER_AGENT_NAMES[role]}>

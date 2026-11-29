@@ -13,6 +13,7 @@ import type { PurgeController } from '../hooks/usePurge'
 import { lightFromSnapshot, sessionLight, type SessionLike } from './sessionLight'
 import SessionMenu, { shortTitle } from './SessionMenu'
 import { filterByKeyword, selectableModels } from './modelList'
+import { hasVariant, reasoningVariants } from './reasoningVariants'
 export { shortTitle } from './SessionMenu'
 
 type ModelKey = { id: string; providerID: string; variant?: string }
@@ -189,8 +190,16 @@ export default function ChatHeader({
 
   // opencode 在「不带 variant」切换后会把 variant 记成 "default"，显示时当作没选档位
   const variantId = currentModel?.variant && currentModel.variant !== 'default' ? currentModel.variant : ''
-  // 只有当前模型自己声明了档位，独立下拉才有内容可选
-  const variantList = active?.variants ?? []
+  // 档位优先听模型自己的声明；没声明就按家族兜底（见 reasoningVariants.ts），
+  // 不再出现「配置里没写就一个档位都没有」——那样换台电脑下拉就退回「默认」。
+  const declared = reasoningVariants(active)
+  // 会话里记着的档位可能来自另一台机器的配置（那边给这个模型开过 xhigh）。
+  // 兜底表里没有它时，下拉就没有任何一项高亮，而按钮上还显示着「极高」——
+  // 这种情况把当前档位补进列表：服务端既然收过这个值，它就是合法的，必须能选回来。
+  const variantList =
+    variantId && !hasVariant(declared, variantId)
+      ? [...declared, { id: variantId }]
+      : declared
 
   function closeMenu() {
     setModelsOpen(false)
