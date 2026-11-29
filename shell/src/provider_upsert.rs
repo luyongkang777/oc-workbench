@@ -19,7 +19,8 @@ pub(crate) fn upsert_provider(
     // WorkBuddy 的本机转发地址带着「它属于哪台电脑」：端口、/u/<设备id>、转发密钥。
     // 账号同步会把它原样带到另一台机器 —— 前缀对不上 404、密钥对不上 401（换机实测）。
     // 写入是唯一收口的地方，这里按本机重建，不再只靠启动时自愈。
-    let adopted = crate::workbuddy_store::is_local_url(&base_url).then(|| {
+    let is_workbuddy = crate::workbuddy_store::is_local_url(&base_url);
+    let adopted = is_workbuddy.then(|| {
         crate::workbuddy_store::adopt_local(
             &base_url,
             crate::relay::port(),
@@ -60,6 +61,20 @@ pub(crate) fn upsert_provider(
             Some(Value::Object(map)) => map,
             _ => Map::new(),
         };
+        // WorkBuddy 的档位声明丢了，就只剩「界面能选、后端不认」：
+        // opencode 按配置硬校验（Variant unavailable for ...: max），
+        // 所以换机器 / 账号同步重建 provider 时在这里补回来。
+        // 已有 variants 的不覆盖，只把 "low": {} 这种空壳补上值。
+        if is_workbuddy {
+            match fields.get_mut("variants") {
+                Some(value) => crate::workbuddy_models::fill_flat_efforts(value),
+                None => {
+                    if let Some(value) = crate::workbuddy_models::variants_json(key) {
+                        fields.insert("variants".to_string(), value);
+                    }
+                }
+            }
+        }
         let display = spec.name.trim();
         if !display.is_empty() {
             fields.insert("name".to_string(), Value::String(display.to_string()));

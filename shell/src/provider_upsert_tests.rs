@@ -225,6 +225,61 @@ use std::path::PathBuf;
     }
 
     #[test]
+    fn upsert_fills_workbuddy_variants_but_leaves_hy3_alone() {
+        let dir = temp_dir("wb-variants");
+        let path = dir.join("opencode.json");
+        fs::write(&path, "{}").unwrap();
+        let saved = save_config(&path, |config| {
+            upsert_provider(
+                config,
+                "workbuddy",
+                "WorkBuddy",
+                "http://127.0.0.1:17800/u/abc/local/workbuddy/v1",
+                "wb-testkey1234567890",
+                &[spec("deepseek-v4.1-flash", 1_000_000, 128_000), spec("hy3", 192_000, 0)],
+            )
+        })
+        .unwrap();
+        let models = &saved["provider"]["workbuddy"]["models"];
+        assert_eq!(
+            models["deepseek-v4.1-flash"]["variants"]["max"]["reasoningEffort"],
+            "max",
+            "重建 provider 时必须补回 max 档位声明"
+        );
+        assert!(
+            models["hy3"].get("variants").is_none(),
+            "上游 502 的模型不该声明档位"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn upsert_fills_empty_variant_slots() {
+        let dir = temp_dir("wb-empty-variants");
+        let path = dir.join("opencode.json");
+        fs::write(
+            &path,
+            r#"{"provider":{"workbuddy":{"name":"WorkBuddy","options":{"baseURL":"http://127.0.0.1:17800/local/workbuddy/v1","apiKey":"wb-old"},"models":{"kimi-k2.6":{"name":"Kimi","variants":{"low":{},"high":{},"max":{}}}}}}}"#,
+        )
+        .unwrap();
+        let saved = save_config(&path, |config| {
+            upsert_provider(
+                config,
+                "workbuddy",
+                "WorkBuddy",
+                "http://127.0.0.1:17800/local/workbuddy/v1",
+                "wb-testkey1234567890",
+                &[spec("kimi-k2.6", 256_000, 0)],
+            )
+        })
+        .unwrap();
+        let variants = &saved["provider"]["workbuddy"]["models"]["kimi-k2.6"]["variants"];
+        assert_eq!(variants["low"]["reasoningEffort"], "low", "空壳档位要补上值");
+        assert_eq!(variants["max"]["reasoningEffort"], "max");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn concurrent_saves_do_not_lose_updates() {
         let dir = temp_dir("concurrent");
         let path = dir.join("opencode.json");
