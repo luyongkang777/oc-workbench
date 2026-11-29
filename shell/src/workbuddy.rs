@@ -22,9 +22,7 @@ use serde_json::{json, Value};
 use tiny_http::{Method, Request};
 
 use crate::workbuddy_http::{decode, encode, query_value, raw};
-use crate::workbuddy_store::{
-    auth_path, data_dir, now_ms, save, settings_path, with_port,
-};
+use crate::workbuddy_store::{auth_path, data_dir, now_ms, save, settings_path};
 use crate::workbuddy_util::{code_of, expiry_of, field_i64, field_str, msg_of};
 pub use crate::workbuddy_util::domain_of;
 pub use crate::workbuddy_util::{ensure_fresh, refresh};

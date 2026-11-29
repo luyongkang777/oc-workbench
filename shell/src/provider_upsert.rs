@@ -16,6 +16,21 @@ pub(crate) fn upsert_provider(
 ) -> Result<(), String> {
     // 走梯子的两个上游在磁盘上记成本地转发地址（界面与账号同步仍是真地址）。
     let base_url = crate::relay::to_local(base_url, crate::relay::port());
+    // WorkBuddy 的本机转发地址带着「它属于哪台电脑」：端口、/u/<设备id>、转发密钥。
+    // 账号同步会把它原样带到另一台机器 —— 前缀对不上 404、密钥对不上 401（换机实测）。
+    // 写入是唯一收口的地方，这里按本机重建，不再只靠启动时自愈。
+    let adopted = crate::workbuddy_store::is_local_url(&base_url).then(|| {
+        crate::workbuddy_store::adopt_local(
+            &base_url,
+            crate::relay::port(),
+            &crate::remote_auth::remote_base(),
+            &crate::workbuddy::local_key(),
+        )
+    }).flatten();
+    let (base_url, api_key) = match adopted {
+        Some((url, key)) => (url, key),
+        None => (base_url.to_string(), api_key.to_string()),
+    };
 
     let providers = map
         .entry("provider".to_string())
