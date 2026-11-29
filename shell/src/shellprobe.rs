@@ -114,7 +114,15 @@ fn find_pwsh() -> Option<PathBuf> {
 }
 
 /// 实测 `<exe> -NoProfile -NonInteractive -Command "exit 0"` 能不能正常退出。
+///
+/// 生产路径用 PROBE_TIMEOUT（5 秒）：探针在启动链路上，等太久会让「pwsh 真的坏了」
+/// 的机器开得特别慢。测试要用更长的预算，见 probe_runs_within。
 fn probe_runs(exe: &Path) -> bool {
+    probe_runs_within(exe, PROBE_TIMEOUT)
+}
+
+/// 同上，但超时由调用方给（测试用）。
+fn probe_runs_within(exe: &Path, timeout: Duration) -> bool {
     let mut cmd = std::process::Command::new(exe);
     cmd.args(["-NoProfile", "-NonInteractive", "-Command", "exit 0"])
         .stdin(std::process::Stdio::null())
@@ -130,7 +138,7 @@ fn probe_runs(exe: &Path) -> bool {
         Ok(child) => child,
         Err(_) => return false,
     };
-    let deadline = Instant::now() + PROBE_TIMEOUT;
+    let deadline = Instant::now() + timeout;
     loop {
         match child.try_wait() {
             Ok(Some(status)) => return status.success(),
@@ -253,10 +261,20 @@ mod tests {
     }
 
     /// 探针必须能正确判活真实的 powershell.exe（证明确实是「实测」而不是总判死）。
+    ///
+    /// **给 30 秒而不是生产那 5 秒**：CI 的 Windows runner 同时在跑 320+ 个测试，
+    /// 冷启动 powershell.exe 实测会顶满 5 秒（日志时间戳能看出它等满整个预算），
+    /// 1.22.6 连挂两次就是这么来的。生产超时不能动，只放宽测试的等待。
     #[test]
     fn probe_accepts_real_powershell() {
         let exe = powershell_path().expect("应能找到 powershell.exe");
-        assert!(probe_runs(&exe), "真实 powershell 必须判活");
+        let budget = Duration::from_secs(30);
+        let mut ok = probe_runs_within(&exe, budget);
+        if !ok {
+            // 偶发卡顿再给一次机会；两次都不过才算真的判死
+            ok = probe_runs_within(&exe, budget);
+        }
+        assert!(ok, "真实 powershell 必须判活（30 秒预算、重试一次仍失败）");
     }
 
 }
