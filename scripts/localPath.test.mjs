@@ -71,3 +71,13 @@ test('打开文件夹：粘贴的各种写法都规范成 C:\\a\\b', () => {
   // 空白输入
   assert.equal(normalizeRootPath('   '), '')
 })
+
+test('macOS 绝对路径保持正斜杠（不能变成反斜杠开头的怪路径）', () => {
+  // 实测故障：项目路径 /Users/lu/项目 被转成 \Users\lu\项目，
+  // 后端按这个路径找不到目录，模型列表加载失败。
+  assert.equal(normalizeRootPath('/Users/lu/项目'), '/Users/lu/项目')
+  assert.equal(normalizeRootPath('/Users/lu/项目/'), '/Users/lu/项目')
+  assert.equal(normalizeRootPath('/'), '/')
+  assert.equal(normalizeRootPath('file:///Users/lu/x'), '/Users/lu/x')
+  assert.equal(normalizeRootPath('  "/Users/lu/x"  '), '/Users/lu/x')
+})

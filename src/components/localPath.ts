@@ -111,12 +111,29 @@ export function normalizeRootPath(input: string): string {
     raw = raw.replace(/^\/([a-zA-Z]:)/, '$1')
   }
 
-  // 统一成反斜杠，Git Bash 的 /c/Users → C:\Users
-  raw = raw.replace(/\//g, '\\')
-  if (/^\\[a-zA-Z]\\/.test(raw)) raw = `${raw[1].toUpperCase()}:\\${raw.slice(3)}`
+  // 只有「Windows 形态」才统一成反斜杠：
+  //   * Git Bash 的 /c/Users → C:\Users
+  //   * 盘符 C:/Users → C:\Users
+  //   * UNC \\host\share 保持
+  // macOS / Linux 的 /Users/xxx 必须原样保留。转成 \Users\xxx 之后后端
+  // 按这个路径找不到目录，模型列表、文件树、会话全部落到错误的工作区
+  // （mac 上实测就是这个现象：项目路径变成 \Users\lu\项目）。
+  if (/^\/[a-zA-Z]\//.test(raw)) {
+    raw = `${raw[1].toUpperCase()}:\\${raw.slice(3).replace(/\//g, '\\')}`
+  } else if (/^[a-zA-Z]:[\\/]/.test(raw) || raw.startsWith('\\\\')) {
+    raw = raw.replace(/\//g, '\\')
+  } else if (/^\\[^\\]/.test(raw)) {
+    // 单个反斜杠开头：既不是盘符也不是 UNC，只可能是「POSIX 路径被转坏了」。
+    // 之前版本会把 /Users/lu/x 存成 \Users\lu\x，这里顺手修回来。
+    raw = raw.replace(/\\/g, '/')
+  }
 
-  // 去尾斜杠，但盘符根（C:\）保留
-  while (raw.length > 3 && raw.endsWith('\\')) raw = raw.slice(0, -1)
+  // 去尾分隔符；盘符根（C:\）与 POSIX 根（/）保留
+  if (raw === '/') return raw
+  while (raw.length > 1 && /[\\/]$/.test(raw)) {
+    if (/^[a-zA-Z]:[\\/]$/.test(raw)) break
+    raw = raw.slice(0, -1)
+  }
   if (/^[a-zA-Z]:$/.test(raw)) raw += '\\'
   return raw
 }
