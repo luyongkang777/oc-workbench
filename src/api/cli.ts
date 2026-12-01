@@ -7,7 +7,7 @@ import { localRequest } from './client'
  * 而不是「有新版本」——界面文案要靠 `installed` 区分这两种情况。
  */
 export type CliStatus = {
-  /** 当前平台是否支持自动安装（只有 Windows）。 */
+  /** 当前平台是否支持自动安装（Windows 与 macOS）。 */
   supported: boolean
   installed: boolean
   /** 实际用的可执行文件（`.cmd` shim 也会给出来），没装为 null。 */

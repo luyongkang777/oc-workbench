@@ -213,10 +213,21 @@ fn build_agent(overall: Duration, read: Option<Duration>) -> Result<ureq::Agent,
 /// x64 优先普通包，其次 baseline：baseline 是不带 AVX 的兼容构建，
 /// 只有在普通包不存在或跑不起来时才该用它。
 pub fn asset_names(arch: &str) -> Vec<&'static str> {
-    if arch == "aarch64" {
-        vec!["opencode-windows-arm64.zip"]
+    if cfg!(windows) {
+        if arch == "aarch64" {
+            vec!["opencode-windows-arm64.zip"]
+        } else {
+            vec!["opencode-windows-x64.zip", "opencode-windows-x64-baseline.zip"]
+        }
+    } else if cfg!(target_os = "macos") {
+        if arch == "aarch64" {
+            vec!["opencode-darwin-arm64.zip"]
+        } else {
+            vec!["opencode-darwin-x64.zip", "opencode-darwin-x64-baseline.zip"]
+        }
     } else {
-        vec!["opencode-windows-x64.zip", "opencode-windows-x64-baseline.zip"]
+        // Linux 官方只发 tar.gz，zip 流程用不上；界面上会显示不支持自动安装。
+        Vec::new()
     }
 }
 
@@ -235,7 +246,14 @@ fn pick_asset(assets: &[serde_json::Value], arch: &str) -> Option<(String, Strin
     assets.iter().find_map(|asset| {
         let name = asset.get("name").and_then(|v| v.as_str())?;
         let lower = name.to_ascii_lowercase();
-        if !lower.ends_with(".zip") || !lower.contains("windows") {
+        let platform = if cfg!(windows) {
+            "windows"
+        } else if cfg!(target_os = "macos") {
+            "darwin"
+        } else {
+            "linux"
+        };
+        if !lower.ends_with(".zip") || !lower.contains(platform) {
             return None;
         }
         let url = asset.get("browser_download_url").and_then(|v| v.as_str())?;
@@ -543,15 +561,25 @@ fn download(latest: &Latest) -> Result<PathBuf, String> {
     Ok(final_path)
 }
 
+/// 安装后的可执行文件名：Windows 带 .exe，mac 是不带扩展名的 opencode。
+fn exe_name() -> &'static str {
+    if cfg!(windows) {
+        "opencode.exe"
+    } else {
+        "opencode"
+    }
+}
+
 fn find_exe(dir: &Path, depth: usize) -> Option<PathBuf> {
-    crate::fetch::find_named(dir, "opencode.exe", depth)
+    crate::fetch::find_named(dir, exe_name(), depth)
 }
 
 /// 解压 zip 并找到里面的 `opencode.exe`。解压细节（系统 bsdtar → PowerShell 兜底）
 /// 在 [`crate::fetch::extract_zip`]，和便携版 git 共用同一套，避免两份实现走偏。
 fn extract(zip: &Path, out: &Path) -> Result<PathBuf, String> {
     crate::fetch::extract_zip(zip, out)?;
-    find_exe(out, 3).ok_or_else(|| "解压后没找到 opencode.exe（包结构可能变了）".to_string())
+    find_exe(out, 3)
+        .ok_or_else(|| format!("解压后没找到 {}（包结构可能变了）", exe_name()))
 }
 
 /// 安装落点。
@@ -564,28 +592,29 @@ fn extract(zip: &Path, out: &Path) -> Result<PathBuf, String> {
 ///   3. 什么都没定位到 → 官方安装器的目录 `%USERPROFILE%\.opencode\bin`。
 fn install_target() -> Result<PathBuf, String> {
     if let Some(exe) = crate::auth::locate() {
-        let is_exe = exe
-            .extension()
-            .map(|ext| ext.to_string_lossy().eq_ignore_ascii_case("exe"))
+        // 已经是真二进制（Windows 的 PE / mac 的 Mach-O）：原地升级。
+        let is_binary = exe
+            .file_name()
+            .map(|name| name.to_string_lossy().eq_ignore_ascii_case(exe_name()))
             .unwrap_or(false);
-        // 只看文件头 2 字节。以前 `std::fs::read` 读整个文件——本机一个旧版
-        // opencode 就有 200MB+，为两个字节读 200MB 纯属白烧内存。
-        if is_exe && crate::auth::is_pe(&exe) {
+        if is_binary && exe.is_absolute() {
             return Ok(exe);
         }
+        // npm 装的 shim（脚本）：装到同一个目录，否则 PATH 上还是 shim 抢先。
         // 必须是绝对路径且有父目录：OPENCODE_ENV 指向一个找不到的「命令名」时
         // locate() 会原样返回那个相对路径，parent() 是空串，join 出来就是
         // "opencode.exe" —— replace_exe 会往进程当前目录写一个 200MB 的 exe。
         if exe.is_absolute() {
             if let Some(dir) = exe.parent().filter(|dir| !dir.as_os_str().is_empty()) {
-                return Ok(dir.join("opencode.exe"));
+                return Ok(dir.join(exe_name()));
             }
         }
     }
     let home = std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
         .map(PathBuf::from)
-        .ok_or_else(|| "没有 USERPROFILE，无法确定安装目录".to_string())?;
-    Ok(home.join(".opencode").join("bin").join("opencode.exe"))
+        .ok_or_else(|| "找不到用户目录，无法确定安装目录".to_string())?;
+    Ok(home.join(".opencode").join("bin").join(exe_name()))
 }
 
 fn backup_name(target: &Path, version: &str) -> PathBuf {
@@ -593,7 +622,11 @@ fn backup_name(target: &Path, version: &str) -> PathBuf {
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '-' { c } else { '_' })
         .collect();
-    target.with_file_name(format!("opencode.exe.bak-{safe}"))
+    let name = target
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| exe_name().to_string());
+    target.with_file_name(format!("{name}.bak-{safe}"))
 }
 
 /// 把新 exe 换到目标路径。运行中的 exe 允许改名、不允许覆盖，所以是
@@ -628,7 +661,15 @@ fn replace_exe(new: &Path, target: &Path, version: &str) -> Result<(), String> {
     }
 
     match fs::copy(new, target) {
-        Ok(_) => Ok(()),
+        Ok(_) => {
+            // fs::copy 不保留权限位；mac 上没有 +x 就直接 Permission denied。
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = fs::set_permissions(target, std::fs::Permissions::from_mode(0o755));
+            }
+            Ok(())
+        }
         Err(err) => {
             if let Some(bak) = backup {
                 let _ = fs::rename(&bak, target);
@@ -684,8 +725,8 @@ fn install_inner() -> Result<String, String> {
 
 /// 下载并安装/更新。阻塞到结束（每个 HTTP 请求一个线程，不会挡住界面）。
 pub fn install() -> Result<String, String> {
-    if !cfg!(windows) {
-        return Err("自动安装只在 Windows 上提供".to_string());
+    if !cfg!(any(windows, target_os = "macos")) {
+        return Err("自动安装只支持 Windows 与 macOS".to_string());
     }
     {
         let Ok(mut job) = JOB.lock() else {
@@ -747,9 +788,8 @@ fn mark_checked() {
 
 /// 启动时跑一次：没装就装、装了 v2 有新版就更新。失败只记日志，不打扰界面。
 pub fn spawn_auto_update() {
-    // 发布包里只有 Windows 版 opencode；macOS 上让用户自己装（Homebrew / 官方脚本）。
-    if !cfg!(windows) {
-        crate::append_log("[cli] 自动安装 CLI 只支持 Windows，跳过\n");
+    if !cfg!(any(windows, target_os = "macos")) {
+        crate::append_log("[cli] 自动安装 CLI 只支持 Windows 与 macOS，跳过\n");
         return;
     }
     thread::spawn(|| {
@@ -914,7 +954,7 @@ fn status_json(force_remote: bool, want_latest: bool) -> String {
     }
 
     serde_json::json!({
-        "supported": cfg!(windows),
+        "supported": cfg!(any(windows, target_os = "macos")),
         "installed": installed,
         "path": path,
         "version": version,
