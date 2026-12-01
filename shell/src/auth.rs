@@ -230,6 +230,20 @@ fn candidates() -> Vec<PathBuf> {
         out.push(dir.join("opencode.exe"));
         out.push(dir.join("opencode.cmd"));
     }
+    // macOS 从 Finder / Dock 启动 .app 时，PATH 只有 /usr/bin:/bin:/usr/sbin:/sbin，
+    // Homebrew 的 /opt/homebrew/bin 不在里面 —— 只靠 PATH 会误判「没装 opencode」。
+    #[cfg(target_os = "macos")]
+    {
+        out.push(PathBuf::from("/opt/homebrew/bin/opencode"));
+        out.push(PathBuf::from("/usr/local/bin/opencode"));
+        out.push(PathBuf::from("/usr/bin/opencode"));
+        if let Some(home) = env_path("HOME") {
+            out.push(home.join(".opencode").join("bin").join("opencode"));
+            out.push(home.join(".local").join("bin").join("opencode"));
+            out.push(home.join(".bun").join("bin").join("opencode"));
+            out.push(home.join(".npm-global").join("bin").join("opencode"));
+        }
+    }
     if let Some(home) = env_path("USERPROFILE") {
         out.push(home.join(".local").join("bin").join("opencode.exe"));
         out.push(home.join(".local").join("bin").join("opencode.cmd"));

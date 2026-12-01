@@ -237,6 +237,10 @@ fn install_blocking() -> Result<PathBuf, String> {
 
 /// 按需触发一次后台安装（同一时刻只有一个）。返回给用户看的一句话。
 pub fn request_install() -> String {
+    // MinGit 是 Windows 专用包；macOS 自带 git（Xcode CLT），没有就让用户自己装。
+    if !cfg!(windows) {
+        return "这台机器上没有 git。macOS 请先执行：xcode-select --install".to_string();
+    }
     if let Some(exe) = managed_exe() {
         return format!("便携版 git 已就绪：{}", exe.display());
     }

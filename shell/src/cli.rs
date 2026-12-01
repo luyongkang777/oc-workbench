@@ -747,6 +747,11 @@ fn mark_checked() {
 
 /// 启动时跑一次：没装就装、装了 v2 有新版就更新。失败只记日志，不打扰界面。
 pub fn spawn_auto_update() {
+    // 发布包里只有 Windows 版 opencode；macOS 上让用户自己装（Homebrew / 官方脚本）。
+    if !cfg!(windows) {
+        crate::append_log("[cli] 自动安装 CLI 只支持 Windows，跳过\n");
+        return;
+    }
     thread::spawn(|| {
         // 让页面先连上、先渲染；装完再让 bootstrap 自己重连（它每 5 秒重试一次）
         thread::sleep(Duration::from_secs(8));

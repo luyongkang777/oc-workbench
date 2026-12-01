@@ -11,6 +11,7 @@ import { PRESET_ICONS } from '../components/providerPresets'
 import type { ProviderController } from '../hooks/useProviderPanel'
 import type { ProviderSyncController } from '../hooks/useProviderSync'
 import MaxiCard from './MaxiCard'
+import { currentPlatform } from '../api/platform'
 import WorkBuddyCard from './WorkBuddyCard'
 import ProviderList from './ProviderList'
 import ProviderModelList from './ProviderModelList'
@@ -150,7 +151,10 @@ export default function ProviderPanel({ controller, sync, open, onClose }: Props
                 </button>
               ))}
               <WorkBuddyCard controller={controller} open={open} />
-              <MaxiCard controller={controller} open={open} />
+              {/* 码栖通道是 Windows 桌面客户端，macOS 上没有对应物，直接不显示入口 */}
+        {currentPlatform() === 'windows' && (
+          <MaxiCard controller={controller} open={open} />
+        )}
             </div>
             {loading && providers.length === 0 ? (
               <div className="provider-empty">读取中…</div>
