@@ -15,6 +15,7 @@ import {
 } from './fileMention'
 import { isMobileViewport, MOBILE_MAX_HEIGHT, MOBILE_MAX_WIDTH } from '../hooks/useMobileLayout'
 import { Icon } from './Icon'
+import { isCompositionKey } from './imeComposition'
 
 type Props = {
   draft: string
@@ -103,6 +104,9 @@ export default function ChatInput({
   const areaRef = useRef<HTMLTextAreaElement | null>(null)
   const listRef = useRef<HTMLDivElement | null>(null)
   const fileRef = useRef<HTMLInputElement | null>(null)
+  /** 输入法组合态：Enter 是「确认候选」还是「发送」全靠它（见 imeComposition.ts） */
+  const composingRef = useRef(false)
+  const compositionEndedAtRef = useRef(0)
 
   const canSend = connected && !busy && (draft.trim().length > 0 || attachments.length > 0)
 
@@ -295,6 +299,14 @@ export default function ChatInput({
   }
 
   function onKeyDown(event: React.KeyboardEvent<HTMLTextAreaElement>) {
+    // 输入法优先：组合中、以及刚确认上屏（WebKit 先 compositionend 再 keydown）的按键
+    // 全部交还给输入法，不能拿去发送、也不能拿去选菜单——否则拼音没上屏就整句发了。
+    if (
+      composingRef.current ||
+      isCompositionKey(event.nativeEvent, compositionEndedAtRef.current, Date.now())
+    ) {
+      return
+    }
     if (menu === 'files') {
       const hits = filterHits(fileHits, mention?.query ?? '')
       // 菜单开着的时候，Enter 一律归菜单：候选为空也不能穿透去发送，
@@ -603,6 +615,13 @@ export default function ChatInput({
             }
           }}
           onKeyDown={onKeyDown}
+          onCompositionStart={() => {
+            composingRef.current = true
+          }}
+          onCompositionEnd={() => {
+            composingRef.current = false
+            compositionEndedAtRef.current = Date.now()
+          }}
           onPaste={onPaste}
           placeholder={
             connected
