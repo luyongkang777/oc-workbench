@@ -63,17 +63,25 @@ function trimEnd(path: string): string {
   return String(path ?? '').replace(/[\\/]+$/, '')
 }
 
-/** 绝对路径判定：盘符（`C:\`）或 UNC（`\\host\share`）。 */
+/** 绝对路径判定：盘符（`C:\`）、UNC（`\\host\share`）或 POSIX（`/Users/...`）。 */
 export function isAbsPath(path: string): boolean {
-  return /^[a-zA-Z]:[\\/]/.test(path) || path.startsWith('\\\\')
+  const text = String(path ?? '')
+  return /^[a-zA-Z]:[\\/]/.test(text) || text.startsWith('\\\\') || text.startsWith('/')
 }
 
-/** 上一级目录；盘符根（`C:\`）返回 null —— 不能把整块盘当搜索范围。 */
+/**
+ * 上一级目录；盘符根（`C:\`）和 POSIX 根（`/`）返回 null —— 不能把整块盘/整棵树当搜索范围。
+ */
 export function parentOf(dir: string): string | null {
-  const d = trimEnd(dir)
+  const raw = String(dir ?? '')
+  // POSIX 根单独拦：trimEnd 会把 `/` 削成空串，看不出原本是根
+  if (raw === '/') return null
+  const d = trimEnd(raw)
   if (!d) return null
   const cut = Math.max(d.lastIndexOf('\\'), d.lastIndexOf('/'))
-  // cut <= 1：只剩 `C:` / `/`，没有可退的层级
+  if (cut < 0) return null
+  // `/Users` 的上一级是 `/`（cut=0），不是「没有上一级」
+  if (cut === 0) return d.startsWith('/') ? '/' : null
   if (cut <= 1) return null
   const head = d.slice(0, cut)
   if (/^[a-zA-Z]:$/.test(head)) return null
@@ -123,12 +131,19 @@ export function normalizeRel(rel: string): string {
     .replace(/[\\/]+/g, '\\')
 }
 
-/** 把相对路径拼成绝对路径（Windows 风格，可直接当 openFile 的入参）。 */
+/**
+ * 把相对路径拼成绝对路径，分隔符跟着 root 走：
+ * Windows 的 `F:\a` 用 `\`，macOS 的 `/Users/a` 用 `/`。
+ */
 export function joinRoot(root: string, rel: string): string {
   const dir = trimEnd(root)
   const tail = normalizeRel(rel)
   if (!tail) return dir
-  return dir ? `${dir}\\${tail}` : tail
+  if (!dir) return tail
+  if (dir.startsWith('/') && !dir.includes('\\')) {
+    return `${dir}/${tail.replace(/\\/g, '/')}`
+  }
+  return `${dir}\\${tail}`
 }
 
 /** 取最后一段（文件名 / 末级目录名）。 */

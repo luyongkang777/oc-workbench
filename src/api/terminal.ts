@@ -1,5 +1,6 @@
 import { authToken, withBase } from './base.ts'
 import { WORKBENCH_SOURCE } from './chat'
+import { currentPlatform, terminalSpec } from './platform'
 
 /** 终端（T6）：在指定会话下创建一次性 PTY，轮询 snapshot 拿输出。 */
 
@@ -52,7 +53,7 @@ export async function ensureTerminalSession(root: string): Promise<string> {
   return id
 }
 
-/** 执行一条命令，返回 pty id。命令用 cmd.exe /c 包一层，跑完自动退出。 */
+/** 执行一条命令，返回 pty id。命令按平台包一层 shell（Windows cmd /c，mac zsh -lc），跑完自动退出。 */
 export async function runInTerminal(
   sessionID: string,
   root: string,
@@ -61,8 +62,7 @@ export async function runInTerminal(
   const res = await req(`/api/experimental/session/${encodeURIComponent(sessionID)}/terminal?${loc(root)}`, {
     method: 'POST',
     body: JSON.stringify({
-      command: 'cmd.exe',
-      args: ['/c', command],
+      ...terminalSpec(currentPlatform(), command),
       cwd: root,
       title: command.slice(0, 40) || 'terminal',
       env: {},
