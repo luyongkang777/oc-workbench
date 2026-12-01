@@ -60,7 +60,7 @@ export default function TopBar(props: TopBarProps) {
       <header className="topbar" onMouseDown={props.onMouseDown}>
       <span className="brand">
         <Icon name="logo" size={16} />
-        OpenCode 工作台
+        <span className="brand-text">OpenCode 工作台</span>
       </span>
       <ProjectTabs
         projects={props.projects}

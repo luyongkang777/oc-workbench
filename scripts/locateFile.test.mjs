@@ -18,6 +18,7 @@ import {
   locateFile,
   normalizeRel,
   parentOf,
+  platformOf,
   scopeRoots,
   similarKey,
 } from '../src/components/locateFile.ts'
@@ -57,6 +58,17 @@ test('绝对路径判定', () => {
   assert.equal(isAbsPath('f:/a/b.mjs'), true)
   assert.equal(isAbsPath('\\\\host\\share\\a.mjs'), true)
   assert.equal(isAbsPath('.tmp/a.mjs'), false)
+})
+
+test('分隔符跟着 root 的平台走，不跟运行环境走', () => {
+  // 裸盘符（日志里偶尔不带分隔符）也算 Windows
+  assert.equal(platformOf('C:'), 'windows')
+  assert.equal(platformOf('F:\\a'), 'windows')
+  assert.equal(platformOf('\\\\host\\share'), 'windows')
+  assert.equal(platformOf('/Users/lu/x'), 'mac')
+  // 在 mac 上跑也要拼出 Windows 风格：这是之前 F:\a\.tmp/b.mjs 的根因
+  assert.equal(joinRoot('F:\\opencode', '.tmp/a.mjs'), 'F:\\opencode\\.tmp\\a.mjs')
+  assert.equal(joinRoot('/Users/lu/x', 'a\\b.mjs'), '/Users/lu/x/a/b.mjs')
 })
 
 test('相似名键：同族序号文件能互相匹配', () => {

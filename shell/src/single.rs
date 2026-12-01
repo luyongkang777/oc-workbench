@@ -221,7 +221,12 @@ mod plat {
     }
 
     pub fn acquire() -> Option<Instance> {
-        let path = socket_path()?;
+        // 拿不到路径（HOME 缺失）不能当成「已有实例」：那会让应用静默打不开。
+        // 返回一个不占位的凭证，放弃单实例保护，但保证还能启动。
+        let Some(path) = socket_path() else {
+            crate::append_log("[single] 拿不到数据目录，跳过单实例保护\n");
+            return Some(Instance { path: PathBuf::new() });
+        };
         if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
@@ -232,7 +237,18 @@ mod plat {
         }
         // 连不上：多半是上次被强杀留下的 socket，直接换新的。
         let _ = std::fs::remove_file(&path);
-        let listener = UnixListener::bind(&path).ok()?;
+        // bind 失败 ≠ 已有实例：路径超过 PATH_MAX（sun_path 只有 104 字节）、
+        // 数据目录只读都会走到这里。以前直接 .ok()? 返回 None，用户看到的是
+        // 「双击没反应」。宁可放弃单实例保护，也要让窗口能出来。
+        let listener = match UnixListener::bind(&path) {
+            Ok(listener) => listener,
+            Err(err) => {
+                crate::append_log(&format!(
+                    "[single] 单实例 socket 绑定失败（{err}），跳过单实例保护\n"
+                ));
+                return Some(Instance { path: PathBuf::new() });
+            }
+        };
         let _ = listener.set_nonblocking(true);
         std::thread::spawn(move || loop {
             match listener.accept() {

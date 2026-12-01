@@ -7,6 +7,8 @@
  *
  * 远程地址、data URL、不在工作区内的绝对路径一律返回 null（调用方显示占位）。
  */
+import { currentPlatform, type Platform } from '../api/platform.ts'
+
 export function localPathOf(root: string, src: string | undefined): string | null {
   if (!src) return null
   let raw = src.trim()
@@ -83,8 +85,6 @@ export function splitOpenPath(root: string, path: string): { root: string; path:
   if (cut <= 1) return { root, path }
   return { root: full.slice(0, cut), path: full.slice(cut + 1) }
 }
-
-import { currentPlatform, type Platform } from '../api/platform.ts'
 
 /**
  * 规范化「用户手输/粘贴的目录路径」：`"C:\Users\x"`、`C:/Users/x`、`/c/Users/x`、

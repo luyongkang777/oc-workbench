@@ -141,7 +141,8 @@ export function normalizeRel(rel: string, platform: Platform = currentPlatform()
  */
 export function platformOf(root: string): Platform {
   const text = String(root ?? '')
-  if (/^[a-zA-Z]:[\\/]/.test(text) || text.startsWith('\\\\')) return 'windows'
+  // 裸盘符（`C:`）也算 Windows：有些日志/工具输出不带分隔符。
+  if (/^[a-zA-Z]:([\\/]|$)/.test(text) || text.startsWith('\\\\')) return 'windows'
   return 'mac'
 }
 

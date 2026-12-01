@@ -6,7 +6,7 @@
 use super::{
     centered_window_position, clamp_saved_window, comfort_window_logical, format_window_size,
     normalize_scale, origin_listed, origin_of, parse_window_size, push_origin,
-    should_remember_window, window_memory_decision, WindowMemory,
+    should_remember_window, window_memory_decision, WindowMemory, WINDOW_WIDTH_RATIO,
 };
 
 /// 有代表性的「物理分辨率 + 缩放率」组合。
@@ -87,7 +87,9 @@ fn shrinks_as_scale_factor_grows() {
 fn small_screen_keeps_taskbar_visible() {
     // 1366×768：高度够不到舒适下限 620，但也不能盖住任务栏。
     let (w, h) = comfort_window_logical(1366.0, 768.0);
-    assert_close(w, 983.52, "宽");
+    // 宽度跟着 WINDOW_WIDTH_RATIO 走：这里用比例算，别写死数值——
+    // 上次把比例从 0.72 调到 0.82，写死的 983.52 直接把 CI 弄红了。
+    assert_close(w, 1366.0 * WINDOW_WIDTH_RATIO, "宽");
     assert_close(h, 620.0, "高");
     assert!(h < 768.0 * 0.85, "高 {h} 太高，会压到任务栏");
 }

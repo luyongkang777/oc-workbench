@@ -482,16 +482,44 @@ pub fn command_for_path(path: &Path, args: &[&str]) -> Command {
 /// 就会「找不到命令」。启动子进程时把这个 PATH 传下去。
 #[cfg(not(windows))]
 fn login_path() -> Option<String> {
+    // 用哨兵包住真正的 PATH：用户的 .zshrc 只要往 stdout 打印任何东西
+    // （欢迎语、nvm 提示、版本横幅），整段 stdout 混进 PATH 就是一条坏路径，
+    // 子进程会「装了 git/node 却找不到」。
+    const BEGIN: &str = "__OCW_PATH_BEGIN__";
+    const END: &str = "__OCW_PATH_END__";
+
     static CACHE: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
     CACHE
         .get_or_init(|| {
-            let out = std::process::Command::new("/bin/zsh")
-                .args(["-lc", "printf %s \"$PATH\""])
+            let script = format!("printf '{BEGIN}%s{END}' \"$PATH\"");
+            let mut child = Command::new("/bin/zsh")
+                .args(["-lc", &script])
                 .stdin(Stdio::null())
+                .stdout(Stdio::piped())
                 .stderr(Stdio::null())
-                .output()
+                .spawn()
                 .ok()?;
-            let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            // 首次调用是同步的：启动脚本慢（nvm、网络插件）不能把主线程卡死。
+            let deadline = Instant::now() + Duration::from_secs(3);
+            loop {
+                match child.try_wait() {
+                    Ok(Some(_)) => break,
+                    Ok(None) => {
+                        if Instant::now() >= deadline {
+                            let _ = child.kill();
+                            let _ = child.wait();
+                            return None;
+                        }
+                        std::thread::sleep(Duration::from_millis(50));
+                    }
+                    Err(_) => return None,
+                }
+            }
+            let mut buf = String::new();
+            child.stdout.take()?.read_to_string(&mut buf).ok()?;
+            let start = buf.find(BEGIN)? + BEGIN.len();
+            let end = buf[start..].find(END)? + start;
+            let text = buf[start..end].trim().to_string();
             if text.is_empty() {
                 None
             } else {

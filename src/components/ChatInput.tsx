@@ -622,6 +622,11 @@ export default function ChatInput({
             composingRef.current = false
             compositionEndedAtRef.current = Date.now()
           }}
+          onBlur={() => {
+            // 组合中途失焦时浏览器不一定补发 compositionend，
+            // 不复位会让 Enter/Tab 一直失效到下一次组合结束。
+            composingRef.current = false
+          }}
           onPaste={onPaste}
           placeholder={
             connected

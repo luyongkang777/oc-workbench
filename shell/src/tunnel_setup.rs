@@ -94,7 +94,11 @@ fn host_of(gateway: &str) -> Option<String> {
 }
 
 fn ssh_dir() -> Option<PathBuf> {
-    let home = std::env::var_os("USERPROFILE").map(PathBuf::from)?;
+    // Windows 只看 USERPROFILE；macOS/Linux 只有 HOME，少了回退就会直接报
+    // 「找不到用户目录」，连密钥都生成不了（其它模块早就这么写了，这里漏了）。
+    let home = std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(PathBuf::from)?;
     let dir = home.join(".ssh");
     let _ = std::fs::create_dir_all(&dir);
     Some(dir)

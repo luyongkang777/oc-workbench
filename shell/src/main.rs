@@ -95,7 +95,8 @@ use tao::window::WindowBuilder;
 use tao::platform::windows::WindowExtWindows;
 use wry::dpi::{PhysicalPosition, PhysicalSize, Position, Size};
 use wry::{Rect, WebViewBuilder};
-#[cfg(debug_assertions)]
+// 只有 Windows 的 WebView2 后端有这类扩展（调试端口用），别在 mac 上导入。
+#[cfg(all(debug_assertions, windows))]
 use wry::WebViewBuilderExtWindows;
 
 // 窗口标题同时是「找已有实例」的键，定义在 single.rs 里，这里只做别名。
@@ -293,7 +294,7 @@ fn install_macos_menu() {
 
     let app_menu = Submenu::new(APP_TITLE, true);
     let _ = app_menu.append_items(&[
-        &PredefinedMenuItem::about(None, None),
+        &PredefinedMenuItem::about(Some("关于 OpenCode 工作台"), None),
         &PredefinedMenuItem::separator(),
         &PredefinedMenuItem::services(None),
         &PredefinedMenuItem::separator(),
@@ -585,7 +586,10 @@ fn run() -> Result<(), String> {
     // 只有调试版接受 OC_WORKBENCH_DEBUG_PORT：给界面自动化留 CDP 口子。
     // 发布版编译时 cfg(debug_assertions) 为假，整段（含 with_additional_browser_args）
     // 被裁掉——线上二进制里没有任何调试端口。
-    #[cfg(debug_assertions)]
+    //
+    // 必须同时限定 windows：`with_additional_browser_args` 只有 WebView2 后端有，
+    // 在 macOS 上开 debug_assertions（比如直接跑 `cargo test`）会编译失败。
+    #[cfg(all(debug_assertions, windows))]
     if let Some(args) = debug_browser_args() {
         append_log(&format!("[debug] 开启远程调试：{args}
 "));
@@ -687,8 +691,8 @@ fn run() -> Result<(), String> {
     Ok(())
 }
 
-/// 调试版的远程调试参数（发布版不编译这段）。
-#[cfg(debug_assertions)]
+/// 调试版的远程调试参数（发布版不编译这段；非 Windows 没有这个接口）。
+#[cfg(all(debug_assertions, windows))]
 fn debug_browser_args() -> Option<String> {
     let port = std::env::var("OC_WORKBENCH_DEBUG_PORT").ok()?;
     let port = port.trim();
@@ -726,7 +730,12 @@ fn drain_ipc(webview: &wry::WebView, pending: &Rc<RefCell<Vec<String>>>) {
 }
 
 /// 窗口占显示器宽高的目标比例：四周留白，不顶满屏幕。
-const WINDOW_WIDTH_RATIO: f64 = 0.72;
+///
+/// 宽度从 0.72 提到 0.82：MacBook 默认缩放是 1470×956 逻辑像素，0.72 只开出
+/// 1058 宽，顶栏（品牌 + 项目标签 + 右侧一排按钮）挤不下，项目标签被压成横向
+/// 滚动、右侧按钮也放不平。0.82 得到 1205 宽；1920×1080 仍夹在 1280 上限，
+/// 100%/125%/150% 三档依然保持「缩放越高窗口越窄」，小屏照旧受 90% 兜底约束。
+const WINDOW_WIDTH_RATIO: f64 = 0.82;
 const WINDOW_HEIGHT_RATIO: f64 = 0.74;
 /// 逻辑尺寸的舒适区间（按 100% 缩放算）：再小挤成一条，再大看着就像全屏。
 /// 1280 宽是这种「侧栏 + 会话 + 编辑区」三栏界面的舒服值，再宽只是空跑。

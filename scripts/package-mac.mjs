@@ -75,6 +75,15 @@ const plist = `<?xml version="1.0" encoding="UTF-8"?>
   <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSRequiresAquaSystemAppearance</key><false/>
+  <!-- 网关默认是明文 http（http://81.70.181.82:7800，地址还可由用户改成任意 IP）。
+       WKWebView 受 ATS 约束，没有这项时跨源 fetch 会被直接掐断，
+       页面只能看到 TypeError「连不上网关，检查地址和网络」——Windows 的
+       WebView2 没有 ATS，所以同一个地址在 Win 上正常。只放开 Web 内容，
+       原生 URLSession（隧道/更新）继续走 ATS。 -->
+  <key>NSAppTransportSecurity</key>
+  <dict>
+    <key>NSAllowsArbitraryLoadsInWebContent</key><true/>
+  </dict>
 </dict>
 </plist>
 `

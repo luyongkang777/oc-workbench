@@ -1767,6 +1767,21 @@ body.resizing .col-resizer::after {
   flex: 0 0 auto;
 }
 
+/* 窄窗兜底（800px 以下是手机布局，另有规则）：
+   顶栏右侧按钮组是 flex:0 0 auto 不会自己缩，只能让品牌文字、连接状态文字
+   先让位，把宽度留给项目标签，避免窗口一窄标签就只剩横向滚动。 */
+@media (max-width: 1180px) {
+  .topbar .brand-text {
+    display: none;
+  }
+}
+
+@media (max-width: 1040px) {
+  .topbar .status-text {
+    display: none;
+  }
+}
+
 /* 顶栏右侧（主题 / 审查 / 连接状态）：固定一组，不参与压缩 */
 .topbar-right {
   display: flex;
