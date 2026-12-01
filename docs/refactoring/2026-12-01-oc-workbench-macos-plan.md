@@ -14,9 +14,20 @@
 | S7a | 前端终端与路径 | ✅ | `s7a` | Windows tsc + 767 单测 |
 | S6 | mac 功能降级 + opencode 定位 | ✅ | `78d8416` | Windows 全量绿 |
 | CI | macOS runner 编译与单测 | ✅ | `ebcd3f6` | 等首次结果 |
-| S4 | 单实例分平台（socket + flock） | ⬜ | — | 需 mac 真机 |
-| S5 | `.app` 打包 + 更新链路 + Release | ⬜ | — | 需 mac 真机 |
+| S4 | 单实例分平台（Unix socket） | ✅ | `77e380f` | mac CI 编译通过，运行需真机 |
+| S5 | `.app` 打包 + Release | ✅ 打包部分 | `3d27ee9` | mac CI 出包，真机安装需验证 |
+| S5b | 自动更新链路（zip 替换 .app） | ⬜ | — | 需 mac 真机 |
 | S7b | 窗口标题栏 / Dock 行为 | ⬜ | — | 需 mac 真机 |
+
+## macOS CI 实测记录（2026-12-01）
+
+| 轮次 | 结果 | 说明 |
+|---|---|---|
+| 第一次（S1-S3） | ✅ 编译通过 | cargo check --release 在 macos-latest 上通过 |
+| 第二次（+测试） | ❌ 9 个测试失败 | 全是测试假设 Windows（盘符、.cmd、powershell、尖括号文件名） |
+| 第三次（修完测试 + S4） | 待验证 | 9 个测试已加 cfg(windows)，另修 pid_is_running 真 bug |
+
+**结论**：mac 上编译没有阻塞问题，产品代码的 cfg(not(windows)) 分支是完整的。
 
 ## 已完成细节
 
