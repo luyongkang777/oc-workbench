@@ -315,8 +315,16 @@ pub fn pick_latest(text: &str, arch: &str) -> Result<Latest, String> {
         }
     }
 
-    best.map(|(_, latest)| latest)
-        .ok_or_else(|| "发布列表里没有 v2 的 Windows 安装包".to_string())
+    best.map(|(_, latest)| latest).ok_or_else(|| {
+        let platform = if cfg!(windows) {
+            "Windows"
+        } else if cfg!(target_os = "macos") {
+            "macOS"
+        } else {
+            "Linux"
+        };
+        format!("发布列表里没有 v2 的 {platform} 安装包")
+    })
 }
 
 fn fetch_latest_now() -> Result<Latest, String> {
@@ -1219,6 +1227,7 @@ mod tests {
        "assets":[{"name":"opencode-windows-x64.zip","browser_download_url":"https://x/old.zip","size":39}]}
     ]"#;
 
+    #[cfg(windows)]
     #[test]
     fn picks_newest_stable_v2_for_arch() {
         let latest = pick_latest(LIST, "x86_64").expect("应该挑到 v2.2.7");
@@ -1231,6 +1240,7 @@ mod tests {
         assert_eq!(arm.url, "https://x/arm.zip");
     }
 
+    #[cfg(windows)]
     #[test]
     fn falls_back_to_baseline_when_plain_missing() {
         let text = r#"[
@@ -1241,6 +1251,7 @@ mod tests {
         assert_eq!(latest.asset, "opencode-windows-x64-baseline.zip");
     }
 
+    #[cfg(windows)]
     #[test]
     fn reports_missing_windows_package() {
         let text = r#"[
@@ -1262,15 +1273,33 @@ mod tests {
     #[test]
     fn finds_exe_in_nested_extract_output() {
         let dir = temp_dir("find");
-        let nested = dir.join("opencode-windows-x64").join("bin");
+        let name = exe_name();
+        let nested = dir.join("opencode-package").join("bin");
         fs::create_dir_all(&nested).expect("建嵌套目录");
-        fs::write(nested.join("opencode.exe"), b"MZ").expect("写假 exe");
+        fs::write(nested.join(name), b"MZ").expect("写假可执行文件");
         fs::write(dir.join("README.md"), b"x").expect("写无关文件");
 
         let found = find_exe(&dir, 3).expect("应该能在嵌套目录里找到");
-        assert_eq!(found, nested.join("opencode.exe"));
+        assert_eq!(found, nested.join(name));
         // 深度 0 只看顶层，不该再往里翻
         assert!(find_exe(&dir, 0).is_none());
+    }
+
+    /// macOS 的发布包名：opencode-darwin-<arch>.zip。
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn picks_darwin_package_by_arch() {
+        let text = r#"[
+          {"tag_name":"v2.4.3","draft":false,"prerelease":false,
+           "assets":[
+             {"name":"opencode-darwin-arm64.zip","browser_download_url":"https://x/arm.zip","size":10},
+             {"name":"opencode-darwin-x64.zip","browser_download_url":"https://x/x64.zip","size":11}
+           ]}
+        ]"#;
+        let arm = pick_latest(text, "aarch64").expect("mac arm64 要能挑到");
+        assert_eq!(arm.asset, "opencode-darwin-arm64.zip");
+        let x64 = pick_latest(text, "x86_64").expect("mac x64 要能挑到");
+        assert_eq!(x64.asset, "opencode-darwin-x64.zip");
     }
 
     #[test]
