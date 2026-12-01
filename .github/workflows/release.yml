@@ -119,3 +119,45 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: gh release view $env:GITHUB_REF_NAME
+
+  # macOS 包：依赖上面的 build 先创建 Release，这里只负责编译并把 zip 传上去。
+  # 为什么单独一个 job：mac 编译器能验证 #[cfg(not(windows))] 分支，
+  # 而且 .app 必须用 macOS 的 sips / iconutil / codesign 生成。
+  build-macos:
+    needs: build
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: shell
+
+      - name: 安装依赖
+        run: npm ci
+
+      - name: 构建前端产物（build.rs 需要）
+        run: npm run build
+
+      - name: 编译外壳（release）
+        working-directory: shell
+        run: cargo build --release
+
+      - name: 打包 .app（icns + ad-hoc 签名 + zip）
+        run: npm run package:mac
+
+      - name: 上传到同一个 Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release upload "${{ github.ref_name }}" \
+            release/oc-workbench-*-mac-arm64.zip \
+            --clobber
