@@ -135,18 +135,31 @@ export function normalizeRel(rel: string, platform: Platform = currentPlatform()
 }
 
 /**
+ * 由路径写法推平台：盘符（`C:\`）或 UNC（`\\host\share`）是 Windows，
+ * 其余按 POSIX。定位逻辑里 root 才是权威——同一份日志在不同系统上打开，
+ * 分隔符要跟 root 走，不能跟运行环境走。
+ */
+export function platformOf(root: string): Platform {
+  const text = String(root ?? '')
+  if (/^[a-zA-Z]:[\\/]/.test(text) || text.startsWith('\\\\')) return 'windows'
+  return 'mac'
+}
+
+/**
  * 把相对路径拼成绝对路径，分隔符跟着 root 走：
  * Windows 的 `F:\a` 用 `\`，macOS 的 `/Users/a` 用 `/`。
+ *
+ * 平台取 root 的写法而不是 currentPlatform()：在 mac 上处理 Windows 日志里的
+ * `F:\...` 路径时，用当前平台会拼出 `F:\a\.tmp/b.mjs` 这种混合分隔符。
  */
-export function joinRoot(root: string, rel: string): string {
+export function joinRoot(root: string, rel: string, platform?: Platform): string {
   const dir = trimEnd(root)
-  const tail = normalizeRel(rel)
+  const target = platform ?? platformOf(dir)
+  const tail = normalizeRel(rel, target)
   if (!tail) return dir
   if (!dir) return tail
-  if (dir.startsWith('/') && !dir.includes('\\')) {
-    return `${dir}/${tail.replace(/\\/g, '/')}`
-  }
-  return `${dir}\\${tail}`
+  const sep = target === 'windows' ? '\\' : '/'
+  return `${dir}${sep}${tail}`
 }
 
 /** 取最后一段（文件名 / 末级目录名）。 */
@@ -223,7 +236,9 @@ export async function locateFile(
     return hits
   }
 
-  const rel = normalizeRel(raw)
+  // 相对路径的归一也要跟着 root 的平台走（见 platformOf）：
+  // 在 mac 上打开一份 Windows 工作区的日志时，不能把 `\` 改成 `/`。
+  const rel = normalizeRel(raw, platformOf(opts.root))
   if (!rel) return []
   const roots = scopeRoots(opts.root, opts.projects ?? [])
 

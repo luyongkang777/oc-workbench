@@ -228,6 +228,10 @@ test('备份轮转真的删得掉（留 10 份，不能越堆越多）', async (
   try {
     await writeFile(env.file, JSON.stringify(FULL, null, 2), 'utf8')
     for (let index = 0; index < 13; index++) {
+      // 备份名精确到毫秒：连续同步写入会在同一毫秒内撞名互相覆盖，
+      // 备份数就压不到 10（mac 磁盘快，Windows CI 恰好躲过去了）。
+      // 隔 3ms 让每份备份的时间戳唯一，测的是轮转本身而不是时钟精度。
+      await new Promise((resolve) => setTimeout(resolve, 3))
       saveConfig((config) =>
         upsertProvider(config, {
           id: 'x',
