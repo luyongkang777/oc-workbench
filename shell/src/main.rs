@@ -281,6 +281,47 @@ fn resolve_url(token: &str) -> Result<String, String> {
     start_local(token)
 }
 
+/// macOS 的编辑快捷键（⌘C/⌘V/⌘X/⌘A/⌘Z、⌘Q）不是 WebView 自己处理的，而是
+/// NSMenu 上的 key equivalent：NSApplication 先交给菜单栏，菜单项再把 action 发给
+/// first responder。没有主菜单，这条链断在第一步——输入框里按 ⌘V 毫无反应，
+/// 纯文字也一样（不只是截图）。tao 0.37 把菜单拆到了 muda，这里装一份最小菜单。
+///
+/// 菜单必须活到进程结束：muda 的 Drop 会把主菜单从 NSApp 上摘掉，所以 leak 掉。
+#[cfg(target_os = "macos")]
+fn install_macos_menu() {
+    use muda::{Menu, PredefinedMenuItem, Submenu};
+
+    let app_menu = Submenu::new(APP_TITLE, true);
+    let _ = app_menu.append_items(&[
+        &PredefinedMenuItem::about(None, None),
+        &PredefinedMenuItem::separator(),
+        &PredefinedMenuItem::services(None),
+        &PredefinedMenuItem::separator(),
+        &PredefinedMenuItem::hide(Some("隐藏")),
+        &PredefinedMenuItem::hide_others(Some("隐藏其他")),
+        &PredefinedMenuItem::show_all(Some("全部显示")),
+        &PredefinedMenuItem::separator(),
+        &PredefinedMenuItem::quit(Some("退出")),
+    ]);
+
+    let edit_menu = Submenu::new("编辑", true);
+    let _ = edit_menu.append_items(&[
+        &PredefinedMenuItem::undo(Some("撤销")),
+        &PredefinedMenuItem::redo(Some("重做")),
+        &PredefinedMenuItem::separator(),
+        &PredefinedMenuItem::cut(Some("剪切")),
+        &PredefinedMenuItem::copy(Some("复制")),
+        &PredefinedMenuItem::paste(Some("粘贴")),
+        &PredefinedMenuItem::delete(Some("删除")),
+        &PredefinedMenuItem::select_all(Some("全选")),
+    ]);
+
+    let menu = Menu::new();
+    let _ = menu.append_items(&[&app_menu, &edit_menu]);
+    menu.init_for_nsapp();
+    std::mem::forget(menu);
+}
+
 fn run() -> Result<(), String> {
     let event_loop = EventLoop::new();
 
@@ -319,6 +360,10 @@ fn run() -> Result<(), String> {
     let window = window_builder
         .build(&event_loop)
         .map_err(|e| format!("创建窗口失败：{e}"))?;
+    // macOS：Cmd+C/V/X/A/Q 全是 NSMenu 的 key equivalent，无边框窗口不装菜单
+    // 就一个都不生效——实测连纯文字都粘不进输入框（不是图片格式问题）。
+    #[cfg(target_os = "macos")]
+    install_macos_menu();
     // 跨版本单实例守护：老版本自己没有互斥体检查，只能由已经在跑的这一份盯着。
     // 一旦出现第二个工作台窗口，就把它请走并把本窗口拉到前台——
     // 用户看到的效果是「双击老图标，还是原来那个窗口」。

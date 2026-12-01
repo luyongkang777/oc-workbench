@@ -45,3 +45,8 @@ encoding_rs = "0.8"
 # 依赖一次性编译好，debug 也能秒开窗口
 [profile.dev.package."*"]
 opt-level = 1
+
+# macOS 的 Cmd+V/C/X/A 是 NSMenu 的 key equivalent，没菜单栏就整条链路失效；
+# tao 0.37 已把菜单拆到 muda。默认特性会拉 GTK（Linux 用），mac 上关掉。
+[target.'cfg(target_os = "macos")'.dependencies]
+muda = { version = "0.22", default-features = false }
