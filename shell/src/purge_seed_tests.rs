@@ -152,6 +152,8 @@ fn 内嵌资源必须包含插件入口与提示词() {
     );
 }
 
+// 用「文件名带尖括号」制造写失败：Windows 上非法，Unix 上是合法文件名。
+#[cfg(windows)]
 #[test]
 fn 部分写入失败时不盖版本戳以便下次重试() {
     let home = temp_home("partial");

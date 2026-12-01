@@ -272,10 +272,20 @@ mod tests {
         assert_eq!(display_path(Path::new("C:\\")), "C:\\");
     }
 
+    #[cfg(windows)]
     #[test]
     fn parent_of_drive_root_is_empty() {
         assert_eq!(parent_of(Path::new("C:\\")), "");
         assert_eq!(parent_of(Path::new("C:\\Users")), "C:\\");
         assert_eq!(parent_of(Path::new("C:\\Users\\a1890")), "C:\\Users");
+    }
+
+    /// macOS / Linux：`/` 没有上一级，`/Users` 的上一级是 `/`。
+    #[cfg(not(windows))]
+    #[test]
+    fn parent_of_posix_root_is_empty() {
+        assert_eq!(parent_of(Path::new("/")), "");
+        assert_eq!(parent_of(Path::new("/Users")), "/");
+        assert_eq!(parent_of(Path::new("/Users/a")), "/Users");
     }
 }

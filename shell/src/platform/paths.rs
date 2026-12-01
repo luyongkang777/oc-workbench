@@ -117,7 +117,10 @@ mod tests {
     fn windows_uses_local_app_data() {
         let get = env(&[("LOCALAPPDATA", r"C:\Users\a\AppData\Local")]);
         let dir = data_dir_for(Family::Windows, &get).unwrap();
-        assert_eq!(dir, PathBuf::from(r"C:\Users\a\AppData\Local\oc-workbench"));
+        assert!(dir.ends_with("oc-workbench"));
+        // 分隔符由编译目标决定（Windows 拼 `\\`，其他平台拼 `/`），
+        // 所以断言父目录而不是整串。
+        assert_eq!(dir.parent(), Some(std::path::Path::new(r"C:\Users\a\AppData\Local")));
     }
 
     #[test]

@@ -1263,6 +1263,7 @@ mod tests {
     ///
     /// 用 .cmd 测是因为真实场景里 npm 落的就是这套（opencode / opencode.cmd /
     /// opencode.ps1 三份），而定位层已经把无扩展名那个换成了 .cmd。
+    #[cfg(windows)]
     #[test]
     fn version_probe_goes_through_cmd_for_shim() {
         let dir = temp_dir("cli-shim");

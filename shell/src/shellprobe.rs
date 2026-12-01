@@ -214,6 +214,7 @@ mod tests {
     }
 
     /// 本机必须能定位到 System32 下的 powershell.exe，否则兜底等于没有。
+    #[cfg(windows)]
     #[test]
     fn powershell_exists_on_this_machine() {
         let exe = powershell_path().expect("应能找到 powershell.exe");
@@ -265,6 +266,7 @@ mod tests {
     /// **给 30 秒而不是生产那 5 秒**：CI 的 Windows runner 同时在跑 320+ 个测试，
     /// 冷启动 powershell.exe 实测会顶满 5 秒（日志时间戳能看出它等满整个预算），
     /// 1.22.6 连挂两次就是这么来的。生产超时不能动，只放宽测试的等待。
+    #[cfg(windows)]
     #[test]
     fn probe_accepts_real_powershell() {
         let exe = powershell_path().expect("应能找到 powershell.exe");

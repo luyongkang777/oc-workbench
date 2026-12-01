@@ -1158,8 +1158,15 @@ pub(crate) fn pid_is_running(pid: u32) -> bool {
     }
     #[cfg(not(windows))]
     {
-        let _ = pid;
-        false
+        // 信号 0 不发送任何东西，只做「进程存在 + 有权限」检查。
+        // 永远返回 false 会让隧道存活判断误判成「进程已死」。
+        std::process::Command::new("kill")
+            .args(["-0", &pid.to_string()])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .map(|status| status.success())
+            .unwrap_or(false)
     }
 }
 
@@ -1636,6 +1643,8 @@ mod tests {
     }
 
     /// 候选表必须覆盖「本机实际装法」，否则换台机器又会找不到。
+    /// Windows 专属断言（.exe / .cmd 落点）。
+    #[cfg(windows)]
     #[test]
     fn candidates_cover_common_install_dirs() {
         let list = candidates();
@@ -1652,6 +1661,8 @@ mod tests {
 
     /// Hermes 自带 node 运行时，opencode 的 npm shim 会落在它目录下；
     /// 这个落点不在 PATH 时，候选表必须兜住（不然又是「找不到 opencode」）。
+    /// Hermes 的 node 目录是 Windows 安装方式，mac 上不适用。
+    #[cfg(windows)]
     #[test]
     fn candidates_cover_hermes_node_dir() {
         let text: Vec<String> = candidates()
