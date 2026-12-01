@@ -475,11 +475,44 @@ pub fn command_for_path(path: &Path, args: &[&str]) -> Command {
     cmd
 }
 
+/// 用户登录 shell 的 PATH（缓存一次）。
+///
+/// 从 Finder / Dock 启动的 .app，进程的 PATH 只有 /usr/bin:/bin:/usr/sbin:/sbin，
+/// Homebrew、nvm、~/.opencode/bin 全都不在里面。opencode 服务里再跑 npm / git
+/// 就会「找不到命令」。启动子进程时把这个 PATH 传下去。
+#[cfg(not(windows))]
+fn login_path() -> Option<String> {
+    static CACHE: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    CACHE
+        .get_or_init(|| {
+            let out = std::process::Command::new("/bin/zsh")
+                .args(["-lc", "printf %s \"$PATH\""])
+                .stdin(Stdio::null())
+                .stderr(Stdio::null())
+                .output()
+                .ok()?;
+            let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            if text.is_empty() {
+                None
+            } else {
+                Some(text)
+            }
+        })
+        .clone()
+}
+
 #[cfg(not(windows))]
 fn command_for(args: &[&str]) -> Result<Command, String> {
-    let mut cmd = Command::new("opencode");
+    // 必须用定位到的绝对路径：`Command::new("opencode")` 依赖 PATH，
+    // 而 Finder 启动的 .app 看不到 ~/.opencode/bin。这是「装好了但一直未连接」
+    // 的直接原因。
+    let target = resolve_opencode().ok_or_else(missing_opencode)?;
+    let mut cmd = Command::new(&target.program);
     for arg in args {
         cmd.arg(arg);
+    }
+    if let Some(path) = login_path() {
+        cmd.env("PATH", path);
     }
     Ok(cmd)
 }
