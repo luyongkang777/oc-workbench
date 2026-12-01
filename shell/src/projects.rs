@@ -15,8 +15,7 @@ const EMPTY: &str = "[]";
 
 /// 主存储位置：%LOCALAPPDATA%\\oc-workbench\\projects.json（exe 可能在只读目录）。
 pub(crate) fn projects_file() -> Option<PathBuf> {
-    let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from)?;
-    let dir = base.join("oc-workbench");
+    let dir = crate::platform::paths::data_dir()?;
     let _ = std::fs::create_dir_all(&dir);
     Some(dir.join(PROJECTS_NAME))
 }

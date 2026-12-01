@@ -205,7 +205,7 @@ fn fetch_release() -> Result<(String, String, u64), String> {
 
 fn install_blocking() -> Result<PathBuf, String> {
     let dir = crate::update::data_dir()
-        .ok_or_else(|| "没有 LOCALAPPDATA，无法确定安装目录".to_string())?
+        .ok_or_else(|| "找不到数据目录，无法确定安装目录".to_string())?
         .join("git");
 
     let (version, url, size) = fetch_release()?;
@@ -216,7 +216,7 @@ fn install_blocking() -> Result<PathBuf, String> {
 
     // zip 放在目标目录外面：解压会清空目标目录
     let zip = crate::update::data_dir()
-        .ok_or_else(|| "没有 LOCALAPPDATA，无法确定下载目录".to_string())?
+        .ok_or_else(|| "找不到数据目录，无法确定下载目录".to_string())?
         .join("git-bundle.zip");
     fetch::download_to(&url, &zip, size, MAX_DOWNLOAD, DOWNLOAD_READ_TIMEOUT)
         .map_err(|err| format!("下载便携版 git 失败：{err}"))?;

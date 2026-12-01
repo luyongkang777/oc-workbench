@@ -11,8 +11,7 @@ const PID_KEY: &str = "tunnel.pid";
 
 /// 数据目录（`%LOCALAPPDATA%\oc-workbench`）。
 pub fn data_dir() -> Option<std::path::PathBuf> {
-    let dir = std::env::var_os("LOCALAPPDATA").map(std::path::PathBuf::from)?;
-    let dir = dir.join("oc-workbench");
+    let dir = crate::platform::paths::data_dir()?;
     let _ = std::fs::create_dir_all(&dir);
     Some(dir)
 }

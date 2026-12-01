@@ -222,8 +222,8 @@ fn hide_window(_cmd: &mut Command) {}
 ///
 /// 和 `account.rs` 用同一个文件：登录成功后前端会把它写下来，所以这里不额外要参数。
 pub fn saved_session() -> Option<(String, String)> {
-    let dir = std::env::var_os("LOCALAPPDATA").map(PathBuf::from)?;
-    let text = std::fs::read_to_string(dir.join("oc-workbench").join("account.json")).ok()?;
+    let dir = crate::platform::paths::data_dir()?;
+    let text = std::fs::read_to_string(dir.join("account.json")).ok()?;
     let value: serde_json::Value = serde_json::from_str(&text).ok()?;
     let token = value.get("token")?.as_str()?.trim().to_string();
     let gateway = value

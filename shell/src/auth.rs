@@ -1170,10 +1170,7 @@ fn shell_claim_path() -> PathBuf {
 }
 
 fn workbench_local_dir() -> PathBuf {
-    let base = std::env::var_os("LOCALAPPDATA")
-        .map(PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir);
-    base.join("oc-workbench")
+    crate::platform::paths::data_dir_or_temp()
 }
 
 fn discover_inner() -> Result<Backend, String> {

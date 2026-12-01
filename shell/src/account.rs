@@ -14,8 +14,7 @@ use std::path::PathBuf;
 use tiny_http::{Request, Response};
 
 fn session_path() -> Option<PathBuf> {
-    let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from)?;
-    Some(base.join("oc-workbench").join("account.json"))
+    Some(crate::platform::paths::data_dir()?.join("account.json"))
 }
 
 fn respond_json(request: Request, status: u16, body: String) {

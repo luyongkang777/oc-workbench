@@ -467,7 +467,7 @@ fn is_busy() -> bool {
 /// `%LOCALAPPDATA%\oc-workbench\cli`：下载包和解压目录都放这里。
 fn work_dir() -> Result<PathBuf, String> {
     let dir = crate::update::data_dir()
-        .ok_or_else(|| "没有 LOCALAPPDATA，无法确定下载目录".to_string())?
+        .ok_or_else(|| "找不到数据目录，无法确定下载目录".to_string())?
         .join("cli");
     fs::create_dir_all(&dir).map_err(|err| format!("建下载目录失败：{err}"))?;
     Ok(dir)

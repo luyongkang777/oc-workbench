@@ -12,6 +12,8 @@
 #![windows_subsystem = "windows"]
 
 mod auth;
+// 平台差异收口层：数据目录 / 进程 / 编码，业务模块只能经它取。
+mod platform;
 mod balance;
 mod body;
 mod browse;
@@ -977,8 +979,7 @@ const ROOT_NAME: &str = "root.txt";
 /// 主存储位置：%LOCALAPPDATA%\\oc-workbench\\root.txt。
 /// exe 可能装在 Program Files 等只读目录，所以主位置不放 exe 旁边。
 fn root_file() -> Option<PathBuf> {
-    let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from)?;
-    let dir = base.join("oc-workbench");
+    let dir = crate::platform::paths::data_dir()?;
     let _ = std::fs::create_dir_all(&dir);
     Some(dir.join(ROOT_NAME))
 }
@@ -1037,8 +1038,7 @@ fn save_root(root: &str) {
 /// 不能只写 exe 同目录：装到 Program Files、或从只读盘/U 盘运行时写不进去，
 /// 出问题就一条线索都没有。exe 同目录只作兜底（绿色版、LOCALAPPDATA 不可用时）。
 fn log_path() -> PathBuf {
-    if let Some(base) = std::env::var_os("LOCALAPPDATA") {
-        let dir = PathBuf::from(base).join("oc-workbench");
+    if let Some(dir) = crate::platform::paths::data_dir() {
         if std::fs::create_dir_all(&dir).is_ok() {
             return dir.join(LOG_NAME);
         }

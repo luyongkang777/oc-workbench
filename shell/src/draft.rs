@@ -36,8 +36,7 @@ const PRUNE_EVERY: usize = 16;
 static SAVES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 fn drafts_dir() -> Option<PathBuf> {
-    let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from)?;
-    let dir = base.join("oc-workbench").join("drafts");
+    let dir = crate::platform::paths::data_dir()?.join("drafts");
     fs::create_dir_all(&dir).ok()?;
     Some(dir)
 }

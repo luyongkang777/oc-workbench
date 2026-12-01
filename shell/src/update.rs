@@ -220,15 +220,14 @@ fn sha256_file(path: &Path) -> Result<String, String> {
 
 /// `%LOCALAPPDATA%\oc-workbench`（和 projects.json / 日志同目录）。
 pub fn data_dir() -> Option<PathBuf> {
-    let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from)?;
-    let dir = base.join("oc-workbench");
+    let dir = crate::platform::paths::data_dir()?;
     let _ = fs::create_dir_all(&dir);
     Some(dir)
 }
 
 fn update_dir() -> Result<PathBuf, String> {
     let dir = data_dir()
-        .ok_or_else(|| "没有 LOCALAPPDATA，无法确定下载目录".to_string())?
+        .ok_or_else(|| "找不到数据目录，无法确定下载目录".to_string())?
         .join("update");
     fs::create_dir_all(&dir).map_err(|err| format!("建更新目录失败：{err}"))?;
     Ok(dir)
@@ -254,7 +253,7 @@ pub(crate) fn load_settings() -> serde_json::Map<String, serde_json::Value> {
 
 /// 落盘 settings.json（保留没见过的键）。
 pub(crate) fn save_settings(map: serde_json::Map<String, serde_json::Value>) -> Result<(), String> {
-    let path = settings_path().ok_or_else(|| "没有 LOCALAPPDATA".to_string())?;
+    let path = settings_path().ok_or_else(|| "找不到数据目录".to_string())?;
     let text = serde_json::to_string_pretty(&serde_json::Value::Object(map))
         .map_err(|err| format!("序列化设置失败：{err}"))?;
     fs::write(&path, text).map_err(|err| format!("写设置失败：{err}"))

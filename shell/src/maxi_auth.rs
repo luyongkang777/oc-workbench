@@ -36,7 +36,7 @@ impl Auth {
 }
 
 fn config_dir() -> Option<PathBuf> {
-    std::env::var_os("LOCALAPPDATA").map(|dir| PathBuf::from(dir).join("oc-workbench"))
+    crate::platform::paths::data_dir()
 }
 
 fn auth_path() -> PathBuf {
