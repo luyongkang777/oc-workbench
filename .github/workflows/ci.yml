@@ -133,3 +133,17 @@ jobs:
       - name: 外壳单测
         working-directory: shell
         run: cargo test --release
+
+      # 产出一个能直接双击的 .app，方便没有开发环境的人试用。
+      - name: 编译外壳（release）
+        working-directory: shell
+        run: cargo build --release
+
+      - name: 打包 .app
+        run: npm run package:mac
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: oc-workbench-mac-arm64
+          path: release/oc-workbench-*-mac-arm64.zip
+          if-no-files-found: error
