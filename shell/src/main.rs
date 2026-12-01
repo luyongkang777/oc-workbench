@@ -55,7 +55,6 @@ mod remoteapi;
 mod update;
 mod update_progress;
 mod usage;
-mod winenc;
 mod shellprobe;
 mod server;
 mod single;

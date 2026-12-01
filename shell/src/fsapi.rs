@@ -859,7 +859,7 @@ fn file_traits(file: &Path, enc: Enc) -> (bool, bool) {
         Enc::Utf8 => String::from_utf8_lossy(body).into_owned(),
         Enc::Utf16Le => decode_utf16_bytes(body, true),
         Enc::Utf16Be => decode_utf16_bytes(body, false),
-        Enc::Gbk => crate::winenc::decode_lossy(body),
+        Enc::Gbk => crate::platform::encoding::decode_lossy(body),
     };
     (bom, decoded.contains("\r\n"))
 }
@@ -909,7 +909,7 @@ pub(crate) fn encode_text(text: &str, enc: Enc, bom: bool, crlf: bool) -> Result
             }
         }
         Enc::Gbk => {
-            let bytes = crate::winenc::encode(&body)
+            let bytes = crate::platform::encoding::encode(&body)
                 .ok_or_else(|| "文本含有 GBK/GB18030 无法表示的字符，请改用 UTF-8 保存".to_string())?;
             out.extend_from_slice(&bytes);
         }

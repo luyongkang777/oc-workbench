@@ -280,7 +280,7 @@ fn decode_console(bytes: &[u8]) -> String {
     // 纯 ASCII 和已经是 UTF-8 的输出都不会走到 fallback
     match std::str::from_utf8(bytes) {
         Ok(text) => text.to_string(),
-        Err(_) => crate::winenc::decode_lossy(bytes),
+        Err(_) => crate::platform::encoding::decode_lossy(bytes),
     }
 }
 

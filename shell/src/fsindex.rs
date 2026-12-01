@@ -92,7 +92,7 @@ pub fn detect_bytes_encoding(bytes: &[u8], size: u64) -> (Enc, u64) {
     if probe.is_empty() || is_utf8_prefix(probe) {
         return (Enc::Utf8, 0);
     }
-    if crate::winenc::decode_strict(probe).is_some() {
+    if crate::platform::encoding::decode_strict(probe).is_some() {
         return (Enc::Gbk, 0);
     }
     // 两边都不合法：保持旧行为，交给 UTF-8 lossy 显示

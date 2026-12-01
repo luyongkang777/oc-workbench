@@ -327,7 +327,7 @@ fn gbk_roundtrip_and_detection() {
     let text = "中文\n第二行\n";
     let bytes = super::encode_text(text, Enc::Gbk, false, false).expect("GBK 编码");
     assert_ne!(bytes, text.as_bytes().to_vec(), "GBK 字节不应等于 UTF-8");
-    assert_eq!(crate::winenc::decode_lossy(&bytes), text);
+    assert_eq!(crate::platform::encoding::decode_lossy(&bytes), text);
 
     let dir = temp_dir();
     let path = write_file(&dir, "gbk.txt", &bytes);

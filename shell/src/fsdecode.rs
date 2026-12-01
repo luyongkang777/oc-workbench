@@ -39,7 +39,7 @@ pub fn read_whole_with(
         Enc::Utf8 => String::from_utf8_lossy(body).into_owned(),
         Enc::Utf16Le => decode_utf16(body, true),
         Enc::Utf16Be => decode_utf16(body, false),
-        Enc::Gbk => crate::winenc::decode_lossy(body),
+        Enc::Gbk => crate::platform::encoding::decode_lossy(body),
     };
     Ok(Some(text.replace("\r\n", "\n")))
 }

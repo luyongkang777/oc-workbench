@@ -38,6 +38,9 @@ rusqlite = { version = "0.32", features = ["bundled"] }
 aes-gcm = "0.10"
 # 扫码绑定：在壳里直接渲染二维码（SVG），前端不用再引 JS 库
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
+# GB18030 编解码：原先调 kernel32 的代码页 54936，mac 上没有代码页，
+# 换纯 Rust 的 WHATWG 实现（与前端 Node 的 TextDecoder 行为一致）。
+encoding_rs = "0.8"
 
 # 依赖一次性编译好，debug 也能秒开窗口
 [profile.dev.package."*"]

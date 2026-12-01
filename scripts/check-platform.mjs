@@ -46,7 +46,6 @@ const ALLOW = [
   /^platform\//, // 收口层本身
   /_tests\.rs$/, // 测试里出现 Windows 路径属于样本数据
   /^win32\.rs$/, // S4 前仍是集中声明的 Win32 绑定
-  /^winenc\.rs$/, // S2 前仍是编码实现
   /^shellprobe\.rs$/, // S3 前仍是 pwsh 探针
   /^single/, // S4：单实例
   /^maxi_/, // S6：码栖导入，mac 上整体禁用

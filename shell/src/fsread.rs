@@ -95,7 +95,7 @@ fn read_bytes<R: BufRead>(
             break;
         }
         let text = if gbk {
-            crate::winenc::decode_lossy(&scratch)
+            crate::platform::encoding::decode_lossy(&scratch)
         } else {
             String::from_utf8_lossy(&scratch).into_owned()
         };
