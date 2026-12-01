@@ -102,3 +102,23 @@ test('清单有上限，不会无限膨胀', () => {
   // 留下的是最近用过的
   assert.equal(list[0].name, 'p59')
 })
+
+test('修回被转坏的 POSIX 路径，并与正确路径去重', () => {
+  // 实测故障：macOS 上「打开文件夹」把 /Users/lu/x 存成 \\Users\\lu\\x，
+  // 之后每次启动按坏路径连后端，模型列表/文件树/后台命令全是 404。
+  const list = parseProjects([
+    { path: '\\Users\\lu\\项目\\x', name: 'x', lastUsed: 2 },
+    { path: '/Users/lu/项目/x', name: 'x', lastUsed: 1 },
+  ])
+  assert.equal(list.length, 1, '修复后两条其实是同一个目录')
+  assert.equal(list[0].path, '/Users/lu/项目/x')
+})
+
+test('Windows 盘符和 UNC 不被「修复」逻辑误伤', () => {
+  const list = parseProjects([
+    { path: 'C:\\Users\\a\\x', name: 'a' },
+    { path: '\\\\host\\share\\x', name: 'b' },
+  ])
+  assert.equal(list[0].path, 'C:\\Users\\a\\x')
+  assert.equal(list[1].path, '\\\\host\\share\\x')
+})
