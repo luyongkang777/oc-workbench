@@ -847,6 +847,15 @@ pub struct Prepared {
 
 /// 准备更新：下载 + 校验 + 写脚本。
 pub fn prepare(manifest: &Manifest, target_exe: &Path, pid: u32) -> Result<Prepared, String> {
+    // macOS 的应用内更新还没做：要处理「退出 → 替换 .app → 重新签名 → open」，
+    // 任何一步写错都会把用户的工作台彻底弄坏，必须在真机上验证过才能上。
+    // 这里明确报错，别让用户看到「cmd 不存在」这种看不懂的失败。
+    if !cfg!(windows) {
+        return Err(
+            "macOS 暂不支持应用内更新：请到 Release 页面下载新版 .app，替换掉旧的即可"
+                .to_string(),
+        );
+    }
     let dir = update_dir()?;
     // 目标目录必须可写：只读目录（Program Files、只读盘）里装了也换不掉，
     // 与其下完再失败，不如现在就告诉用户。
