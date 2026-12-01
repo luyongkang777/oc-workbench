@@ -98,3 +98,38 @@ jobs:
       - name: 外壳单测
         working-directory: shell
         run: cargo test
+
+  # macOS 兼容：Windows 上的编译器不会检查 #[cfg(not(windows))] 分支，
+  # 这些代码只能靠真正的 mac 目标验证。macOS runner 是 Apple Silicon（aarch64）。
+  # 只在主开发分支 / PR / 手动触发时跑，普通 push 不烧 mac runner 的钱。
+  shell-macos:
+    if: github.ref == 'refs/heads/feature/workbench-v0' || github.ref == 'refs/heads/main' || github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+    runs-on: macos-14
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: shell
+
+      - name: 安装依赖
+        run: npm ci
+
+      - name: 构建前端产物（build.rs 需要）
+        run: npm run build
+
+      - name: 外壳编译
+        working-directory: shell
+        run: cargo check --release
+
+      - name: 外壳单测
+        working-directory: shell
+        run: cargo test --release
