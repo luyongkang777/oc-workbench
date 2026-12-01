@@ -6,4 +6,5 @@
 //! 这样加一个平台只需要改这一个目录，不用再翻 15 个文件。
 
 pub mod encoding;
+pub mod proc;
 pub mod paths;

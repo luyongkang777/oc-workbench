@@ -171,6 +171,7 @@ fn check_name(name: &str) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(windows)]
 #[link(name = "kernel32")]
 extern "system" {
     fn GetLogicalDrives() -> u32;
@@ -182,6 +183,7 @@ extern "system" {
 /// 用 `GetDriveTypeW` 判断类型，而不是 `read_dir` 试探：机器上挂着**已断开的网络驱动器**
 /// 时，`read_dir("Z:\\")` 会阻塞到系统超时（几十秒），用户看到的就是「列目录超时」。
 /// 这里只保留本地固定盘和可移动盘（U 盘），跳过网络盘与光驱。
+#[cfg(windows)]
 fn list_drives() -> Vec<Value> {
     const DRIVE_REMOVABLE: u32 = 2;
     const DRIVE_FIXED: u32 = 3;
@@ -202,6 +204,14 @@ fn list_drives() -> Vec<Value> {
         out.push(json!({ "name": format!("{letter}:"), "path": path }));
     }
     out
+}
+
+/// 盘符列表（macOS / Linux）。
+///
+/// 没有盘符概念：根目录当唯一起点，浏览面板的「计算机」层就显示一个 `/`。
+#[cfg(not(windows))]
+fn list_drives() -> Vec<Value> {
+    vec![json!({ "name": "/", "path": "/" })]
 }
 
 /// 去掉尾部分隔符（`C:\Users\` → `C:\Users`），盘符根保留 `C:\`。

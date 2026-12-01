@@ -226,8 +226,7 @@ fn where_lookup(name: &str) -> Option<PathBuf> {
     }
     #[cfg(not(windows))]
     {
-        let _ = name;
-        None
+        crate::platform::proc::which_on_path(name)
     }
 }
 

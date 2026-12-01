@@ -169,4 +169,14 @@ mod plat {
     }
 }
 
+#[cfg(not(windows))]
+mod plat {
+    /// 非 Windows 还没有跨版本实例清理；S4 用 Unix socket + flock 实现。
+    pub fn spawn_guard<F>(_self_hwnd: isize, _log: F)
+    where
+        F: Fn(&str) + Send + 'static,
+    {
+    }
+}
+
 pub use plat::*;

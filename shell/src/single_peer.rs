@@ -239,4 +239,9 @@ mod plat {
 #[path = "single_peer_tests.rs"]
 mod tests;
 
+#[cfg(not(windows))]
+mod plat {
+    // 非 Windows 还没有跨版本实例识别；S4 用 bundle id + Unix socket 实现。
+}
+
 pub use plat::*;

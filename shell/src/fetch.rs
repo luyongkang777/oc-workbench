@@ -139,6 +139,8 @@ pub fn extract_zip(zip: &Path, out: &Path) -> Result<(), String> {
     }
     fs::create_dir_all(out).map_err(|err| format!("建解压目录失败：{err}"))?;
 
+    #[cfg(windows)]
+    {
     // 1) 系统自带的 bsdtar（认 zip）。PATH 里的 GNU tar 不认，所以写绝对路径优先。
     let mut tars: Vec<PathBuf> = Vec::new();
     if let Some(root) = std::env::var_os("SystemRoot") {
@@ -172,6 +174,19 @@ pub fn extract_zip(zip: &Path, out: &Path) -> Result<(), String> {
         Ok(())
     } else {
         Err("解压失败：系统 tar 与 PowerShell 都没成功".to_string())
+    }
+    }
+
+    #[cfg(not(windows))]
+    {
+        // macOS / Linux：系统自带的 unzip 或 bsdtar 都能解 zip。
+        if run_quiet(Command::new("unzip").args(["-q", "-o"]).arg(zip).arg("-d").arg(out)) {
+            return Ok(());
+        }
+        if run_quiet(Command::new("tar").arg("-xf").arg(zip).arg("-C").arg(out)) {
+            return Ok(());
+        }
+        Err("解压失败：unzip 与 tar 都没成功".to_string())
     }
 }
 

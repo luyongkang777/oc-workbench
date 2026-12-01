@@ -27,6 +27,7 @@ struct DataBlob {
 }
 
 // 项目风格：不引 windows-sys，只声明用得到的那两个函数（见 win32.rs 的说明）。
+#[cfg(windows)]
 #[link(name = "crypt32")]
 extern "system" {
     fn CryptUnprotectData(
@@ -40,6 +41,7 @@ extern "system" {
     ) -> i32;
 }
 
+#[cfg(windows)]
 #[link(name = "kernel32")]
 extern "system" {
     fn LocalFree(ptr: *mut c_void) -> *mut c_void;
@@ -71,6 +73,7 @@ pub fn available() -> bool {
 }
 
 /// DPAPI 解密（当前用户范围）。
+#[cfg(windows)]
 fn dpapi_unprotect(blob: &[u8]) -> Result<Vec<u8>, String> {
     if blob.is_empty() {
         return Err("DPAPI 输入为空".to_string());
@@ -102,6 +105,12 @@ fn dpapi_unprotect(blob: &[u8]) -> Result<Vec<u8>, String> {
         LocalFree(output.pb_data as *mut c_void);
     }
     Ok(bytes)
+}
+
+/// 非 Windows：码栖是 Windows 桌面客户端，没有 DPAPI，导入功能整体不可用。
+#[cfg(not(windows))]
+fn dpapi_unprotect(_blob: &[u8]) -> Result<Vec<u8>, String> {
+    Err("码栖导入只支持 Windows".to_string())
 }
 
 /// 从 `Local State` 取 Chromium 的 AES-256 密钥。
