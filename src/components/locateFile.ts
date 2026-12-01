@@ -1,4 +1,5 @@
 import { normKey } from './projectList.ts'
+import { currentPlatform, type Platform } from '../api/platform.ts'
 
 /**
  * 文件定位：打开一个「当前工作区里不存在」的路径时，去更大的范围里找它。
@@ -123,12 +124,14 @@ export function scopeRoots(
   return out.slice(0, MAX_SCOPE_ROOTS)
 }
 
-/** 相对路径归一：去前导分隔符、统一反斜杠。 */
-export function normalizeRel(rel: string): string {
-  return String(rel ?? '')
-    .trim()
-    .replace(/^[\\/]+/, '')
-    .replace(/[\\/]+/g, '\\')
+/** 相对路径归一：去前导分隔符，分隔符跟随平台。 */
+export function normalizeRel(rel: string, platform: Platform = currentPlatform()): string {
+  const text = String(rel ?? '').trim()
+  if (platform === 'windows') {
+    return text.replace(/^[\\/]+/, '').replace(/[\\/]+/g, '\\')
+  }
+  // macOS / Linux：反斜杠转成正斜杠（可能是从 Windows 风格的日志/工具输出里来的）
+  return text.replace(/^\/+/, '').replace(/\\/g, '/')
 }
 
 /**
@@ -154,9 +157,10 @@ export function baseNameOf(path: string): string {
 }
 
 /** 取目录部分（`a\b\c.mjs` → `a\b`；没有目录时返回空串）。 */
-export function dirNameOf(rel: string): string {
-  const trimmed = trimEnd(normalizeRel(rel))
-  const cut = trimmed.lastIndexOf('\\')
+export function dirNameOf(rel: string, platform: Platform = currentPlatform()): string {
+  const trimmed = trimEnd(normalizeRel(rel, platform))
+  const sep = platform === 'windows' ? '\\' : '/'
+  const cut = trimmed.lastIndexOf(sep)
   return cut > 0 ? trimmed.slice(0, cut) : ''
 }
 

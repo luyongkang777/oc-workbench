@@ -19,10 +19,19 @@ export function detectPlatform(userAgent: string): Platform {
   return 'unknown'
 }
 
-/** 当前页面所在平台。 */
+/** 当前运行环境所在平台（浏览器 / WebView / Node 都认）。 */
 export function currentPlatform(): Platform {
-  if (typeof navigator === 'undefined') return 'unknown'
-  return detectPlatform(navigator.userAgent)
+  // Node 优先：Node 21+ 有全局 navigator，但 userAgent 是 "Node.js/x.y.z"，
+  // 从它推不出系统，会把 Windows 上的单测带成「非 Windows」分支。
+  if (typeof process !== 'undefined' && process.platform) {
+    if (process.platform === 'win32') return 'windows'
+    if (process.platform === 'darwin') return 'mac'
+    return 'linux'
+  }
+  if (typeof navigator !== 'undefined' && navigator.userAgent) {
+    return detectPlatform(navigator.userAgent)
+  }
+  return 'unknown'
 }
 
 /** 终端里跑一条命令要用的可执行文件与参数。 */

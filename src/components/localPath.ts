@@ -84,6 +84,8 @@ export function splitOpenPath(root: string, path: string): { root: string; path:
   return { root: full.slice(0, cut), path: full.slice(cut + 1) }
 }
 
+import { currentPlatform, type Platform } from '../api/platform.ts'
+
 /**
  * 规范化「用户手输/粘贴的目录路径」：`"C:\Users\x"`、`C:/Users/x`、`/c/Users/x`、
  * `file:///C:/Users/x`、带尾斜杠的写法，统一成 `C:\Users\x`。
@@ -92,7 +94,10 @@ export function splitOpenPath(root: string, path: string): { root: string; path:
  * 这两种直接喂给 realpath 都会 404，所以在进 applyRoot 之前先抹平。
  * 空串或只剩空白时返回空串，调用方忽略。
  */
-export function normalizeRootPath(input: string): string {
+export function normalizeRootPath(
+  input: string,
+  platform: Platform = currentPlatform(),
+): string {
   let raw = String(input ?? '').trim()
   if (!raw) return ''
 
@@ -111,29 +116,19 @@ export function normalizeRootPath(input: string): string {
     raw = raw.replace(/^\/([a-zA-Z]:)/, '$1')
   }
 
-  // 只有「Windows 形态」才统一成反斜杠：
-  //   * Git Bash 的 /c/Users → C:\Users
-  //   * 盘符 C:/Users → C:\Users
-  //   * UNC \\host\share 保持
-  // macOS / Linux 的 /Users/xxx 必须原样保留。转成 \Users\xxx 之后后端
-  // 按这个路径找不到目录，模型列表、文件树、会话全部落到错误的工作区
-  // （mac 上实测就是这个现象：项目路径变成 \Users\lu\项目）。
-  if (/^\/[a-zA-Z]\//.test(raw)) {
-    raw = `${raw[1].toUpperCase()}:\\${raw.slice(3).replace(/\//g, '\\')}`
-  } else if (/^[a-zA-Z]:[\\/]/.test(raw) || raw.startsWith('\\\\')) {
+  if (platform === 'windows') {
+    // Windows：统一成反斜杠，Git Bash 的 /c/Users → C:\Users
     raw = raw.replace(/\//g, '\\')
-  } else if (/^\\[^\\]/.test(raw)) {
-    // 单个反斜杠开头：既不是盘符也不是 UNC，只可能是「POSIX 路径被转坏了」。
-    // 之前版本会把 /Users/lu/x 存成 \Users\lu\x，这里顺手修回来。
-    raw = raw.replace(/\\/g, '/')
+    if (/^\\[a-zA-Z]\\/.test(raw)) raw = `${raw[1].toUpperCase()}:\\${raw.slice(3)}`
+    // 去尾斜杠，但盘符根（C:\）保留
+    while (raw.length > 3 && raw.endsWith('\\')) raw = raw.slice(0, -1)
+    if (/^[a-zA-Z]:$/.test(raw)) raw += '\\'
+    return raw
   }
 
-  // 去尾分隔符；盘符根（C:\）与 POSIX 根（/）保留
-  if (raw === '/') return raw
-  while (raw.length > 1 && /[\\/]$/.test(raw)) {
-    if (/^[a-zA-Z]:[\\/]$/.test(raw)) break
-    raw = raw.slice(0, -1)
-  }
-  if (/^[a-zA-Z]:$/.test(raw)) raw += '\\'
+  // macOS / Linux：必须保持正斜杠。转成 \\Users\\lu 之后 opencode 找不到目录，
+  // 表现就是「服务已连接但模型列表加载失败」。
+  raw = raw.replace(/\\/g, '/')
+  while (raw.length > 1 && raw.endsWith('/')) raw = raw.slice(0, -1)
   return raw
 }

@@ -6,6 +6,10 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
+// 这些断言描述的是 Windows 路径规则，固定传 'windows' 才能在 mac CI 上稳定通过。
+const normalizeRelWin = (p) => normalizeRel(p, 'windows')
+const dirNameOfWin = (p) => dirNameOf(p, 'windows')
+
 import {
   baseNameOf,
   dirNameOf,
@@ -37,15 +41,15 @@ test('作用域顺序：当前 → 上级 → 其它项目，且按大小写/斜
 })
 
 test('相对路径归一、绝对路径拼接、目录/文件名拆分', () => {
-  assert.equal(normalizeRel('.tmp/a.mjs'), '.tmp\\a.mjs')
-  assert.equal(normalizeRel('/.tmp//a.mjs'), '.tmp\\a.mjs')
+  assert.equal(normalizeRelWin('.tmp/a.mjs'), '.tmp\\a.mjs')
+  assert.equal(normalizeRelWin('/.tmp//a.mjs'), '.tmp\\a.mjs')
   assert.equal(joinRoot('F:\\opencode', '.tmp/a.mjs'), 'F:\\opencode\\.tmp\\a.mjs')
   assert.equal(joinRoot('F:\\opencode\\', '\\a.mjs'), 'F:\\opencode\\a.mjs')
   assert.equal(baseNameOf('F:\\a\\b.mjs'), 'b.mjs')
   assert.equal(baseNameOf('.tmp/patch-verify-4.mjs'), 'patch-verify-4.mjs')
-  assert.equal(dirNameOf('.tmp/patch-verify-4.mjs'), '.tmp')
-  assert.equal(dirNameOf('a.mjs'), '')
-  assert.equal(dirNameOf('a\\b\\c.mjs'), 'a\\b')
+  assert.equal(dirNameOfWin('.tmp/patch-verify-4.mjs'), '.tmp')
+  assert.equal(dirNameOfWin('a.mjs'), '')
+  assert.equal(dirNameOfWin('a\\b\\c.mjs'), 'a\\b')
 })
 
 test('绝对路径判定', () => {
