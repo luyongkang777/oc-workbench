@@ -104,7 +104,7 @@ jobs:
   # 只在主开发分支 / PR / 手动触发时跑，普通 push 不烧 mac runner 的钱。
   shell-macos:
     if: github.ref == 'refs/heads/feature/workbench-v0' || github.ref == 'refs/heads/main' || github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
-    runs-on: macos-14
+    runs-on: macos-latest
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
