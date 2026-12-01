@@ -171,24 +171,102 @@ mod plat {
     }
 }
 
+/// macOS / Linux 的单实例：Unix socket。
+///
+/// 为什么不用锁文件：进程被强杀时锁文件会残留，把以后所有启动都挡死。
+/// socket 文件虽然也会残留，但「连不上」就能判定是残留，删掉重建即可，
+/// 这一点和 Windows 的命名互斥体等价。
 #[cfg(not(windows))]
 mod plat {
-    pub const DUPLICATE_WAIT: std::time::Duration = std::time::Duration::from_secs(0);
+    use std::io::{Read, Write};
+    use std::os::unix::net::{UnixListener, UnixStream};
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Mutex;
+    use std::time::Duration;
 
-    pub struct Instance;
+    pub const DUPLICATE_WAIT: Duration = Duration::from_secs(0);
+
+    /// accept 线程收到 activate 后置位，由事件循环消费。
+    static ACTIVATE: AtomicBool = AtomicBool::new(false);
+    /// 唤醒事件循环的回调（main 里注入 EventLoopProxy）。
+    static WAKER: Mutex<Option<Box<dyn Fn() + Send + Sync>>> = Mutex::new(None);
+
+    pub struct Instance {
+        path: PathBuf,
+    }
+
+    fn socket_path() -> Option<PathBuf> {
+        Some(crate::platform::paths::data_dir()?.join("instance.sock"))
+    }
+
+    /// 注入「叫醒主线程」的回调。
+    pub fn set_waker(waker: impl Fn() + Send + Sync + 'static) {
+        if let Ok(mut slot) = WAKER.lock() {
+            *slot = Some(Box::new(waker));
+        }
+    }
+
+    /// 消费激活标记：true 表示「有第二个实例启动过，要前置窗口」。
+    pub fn take_activate() -> bool {
+        ACTIVATE.swap(false, Ordering::Relaxed)
+    }
+
+    fn wake() {
+        if let Ok(slot) = WAKER.lock() {
+            if let Some(waker) = slot.as_ref() {
+                waker();
+            }
+        }
+    }
 
     pub fn acquire() -> Option<Instance> {
-        Some(Instance)
+        let path = socket_path()?;
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        // 先试着连已有实例：连上说明它活着，发一封信让它把窗口前置。
+        if let Ok(mut stream) = UnixStream::connect(&path) {
+            let _ = stream.write_all(b"activate\n");
+            return None;
+        }
+        // 连不上：多半是上次被强杀留下的 socket，直接换新的。
+        let _ = std::fs::remove_file(&path);
+        let listener = UnixListener::bind(&path).ok()?;
+        let _ = listener.set_nonblocking(true);
+        std::thread::spawn(move || loop {
+            match listener.accept() {
+                Ok((mut stream, _)) => {
+                    let mut buf = [0u8; 32];
+                    let read = stream.read(&mut buf).unwrap_or(0);
+                    if buf[..read].starts_with(b"activate") {
+                        ACTIVATE.store(true, Ordering::Relaxed);
+                        wake();
+                    }
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(Duration::from_millis(300));
+                }
+                Err(_) => break,
+            }
+        });
+        Some(Instance { path })
     }
 
-    pub fn mutex_acquire(_wait: std::time::Duration) -> Option<Instance> {
-        Some(Instance)
+    impl Drop for Instance {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.path);
+        }
     }
 
+    pub fn mutex_acquire(_wait: Duration) -> Option<Instance> {
+        acquire()
+    }
+
+    /// 非 Windows 不做跨版本进程枚举：activate 由 socket 通知完成。
     pub fn focus_existing() -> bool {
         false
     }
-
 
     pub fn spawn_guard<F>(_self_hwnd: isize, _log: F)
     where
@@ -201,6 +279,10 @@ mod plat {
 pub const WINDOW_TITLE: &str = "OpenCode 工作台";
 
 pub use plat::{focus_existing, Instance};
+
+/// 非 Windows 才有的「唤醒事件循环」接口（Windows 用前台 API，不需要）。
+#[cfg(not(windows))]
+pub use plat::{set_waker, take_activate};
 
 /// 获取单实例凭证；`None` 表示已有实例，本次启动应当退出。
 pub fn acquire() -> Option<Instance> {

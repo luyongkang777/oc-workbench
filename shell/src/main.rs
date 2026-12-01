@@ -283,6 +283,16 @@ fn resolve_url(token: &str) -> Result<String, String> {
 
 fn run() -> Result<(), String> {
     let event_loop = EventLoop::new();
+
+    // macOS / Linux：第二个实例通过 Unix socket 发 activate，这里把「叫醒事件循环」
+    // 的回调交给单实例模块。Windows 走互斥体 + 前台 API，不需要这一步。
+    #[cfg(not(windows))]
+    {
+        let activate_proxy = event_loop.create_proxy();
+        single::set_waker(move || {
+            let _ = activate_proxy.send_event(());
+        });
+    }
     // 尺寸按主显示器的物理分辨率 + 缩放率算，不再写死逻辑尺寸：
     // 1080p@150% 只有 1280×720 逻辑像素，固定 1400×900 会超出屏幕，
     // 看起来就像「一开就占满（还被截断）」。
@@ -580,6 +590,13 @@ fn run() -> Result<(), String> {
             }
             // IPC handler 用 EventLoopProxy 发来的唤醒信号。
             Event::UserEvent(()) => {
+                // 非 Windows：有人在本机又启动了一次，把已有窗口拉到前台。
+                #[cfg(not(windows))]
+                if single::take_activate() {
+                    window.set_visible(true);
+                    window.set_focus();
+                    append_log("[single] 收到激活请求，窗口已前置\n");
+                }
                 // 窗口命令先处理：拖动要在用户的鼠标还按着的时候立刻进系统拖动循环。
                 for cmd in win_queue.borrow_mut().drain(..) {
                     match cmd {
