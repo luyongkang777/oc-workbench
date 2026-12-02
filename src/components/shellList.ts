@@ -7,6 +7,7 @@ import {
   readShellOutput,
   type ShellInfo,
 } from '../api/shells'
+import { onPageVisible, pageVisible, pollInterval } from '../api/visibility'
 import { mergeSeen } from './shellMerge'
 
 /**
@@ -83,9 +84,20 @@ export function useShellList(
     if (!connected || !root) return
     let alive = true
     let inFlight = false
+    let timer = 0
+
+    const schedule = () => {
+      if (alive) window.clearTimeout(timer)
+      if (alive) timer = window.setTimeout(refresh, pollInterval(LIST_MS))
+    }
 
     async function refresh() {
-      if (inFlight) return
+      if (!alive) return
+      // 后台窗口不用更新角标；切回来会立刻补一次
+      if (!pageVisible() || inFlight) {
+        schedule()
+        return
+      }
       inFlight = true
       try {
         const fresh = await pullOnce(root, seenRef.current, () => alive)
@@ -98,14 +110,19 @@ export function useShellList(
         if (alive) setError((err as Error).message)
       } finally {
         inFlight = false
+        schedule()
       }
     }
 
     void refresh()
-    const timer = window.setInterval(refresh, LIST_MS)
+    const offVisible = onPageVisible(() => {
+      window.clearTimeout(timer)
+      void refresh()
+    })
     return () => {
       alive = false
-      window.clearInterval(timer)
+      window.clearTimeout(timer)
+      offVisible()
     }
   }, [connected, root, tick])
 
@@ -157,15 +174,23 @@ export function useShellOutput(
     if (!selected) return
     let alive = true
     let timer = 0
+    let inFlight = false
 
     async function pull() {
+      // 没人看时不拉输出，保留低频唤醒；切回来立即补一次
+      if (!alive || !pageVisible()) {
+        if (isRunning) timer = window.setTimeout(pull, pollInterval(OUT_MS))
+        return
+      }
+      if (inFlight) return
+      inFlight = true
       try {
         const out = await readShellOutput(selected as string, root)
         if (!alive) return
         setOutput(out.text)
         setTruncated(out.truncated)
         setError(null)
-        if (isRunning) timer = window.setTimeout(pull, OUT_MS)
+        if (isRunning) timer = window.setTimeout(pull, pollInterval(OUT_MS))
       } catch (err) {
         if (!alive) return
         if (err instanceof ShellGoneError) {
@@ -173,14 +198,21 @@ export function useShellOutput(
           return
         }
         setError((err as Error).message)
-        if (isRunning) timer = window.setTimeout(pull, OUT_MS)
+        if (isRunning) timer = window.setTimeout(pull, pollInterval(OUT_MS))
+      } finally {
+        inFlight = false
       }
     }
 
     void pull()
+    const offVisible = onPageVisible(() => {
+      window.clearTimeout(timer)
+      void pull()
+    })
     return () => {
       alive = false
       window.clearTimeout(timer)
+      offVisible()
     }
   }, [selected, root, isRunning, goneExpected])
 

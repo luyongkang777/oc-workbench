@@ -101,7 +101,11 @@ export default function ManageMcpView({ state, connected }: Props) {
         {connected === false ? (
           <p className="manage-note">还没连上服务端，连上后再看 MCP 状态。</p>
         ) : list.length === 0 ? (
-          <p className="manage-note">{state.loading ? '正在检测…' : '没有配置 MCP 服务器'}</p>
+          <p className="manage-note">
+            {state.loading
+              ? '正在检测…'
+              : '没有配置 MCP 服务器。在 opencode.json 的 mcp.servers 里添加，或运行 opencode mcp add。'}
+          </p>
         ) : (
           list.map((server) => <McpRow key={server.name} server={server} state={state} />)
         )}

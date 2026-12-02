@@ -9,6 +9,7 @@ import {
 } from '../api/balance'
 import { formatBalance } from './balanceFormat'
 import type { DeepSeekBalance } from '../api/balance'
+import { pageVisible } from '../api/visibility'
 
 /**
  * 余额面板：查余额、填密钥、从 magpie 自动读取、去充值。
@@ -106,9 +107,12 @@ export default function BalancePanel(props: Props) {
 
   // 面板开着时每 8 秒自动刷一次：充值到账往往要等十几秒，
   // 让用户盯着数字自己跳出来，不用反复点「刷新」。
+  // 页面隐藏（最小化/切走）时跳过，免费接口也不该在没人看时一直打。
   useEffect(() => {
     if (!open) return
-    const timer = window.setInterval(() => onRefresh(), 8000)
+    const timer = window.setInterval(() => {
+      if (pageVisible()) onRefresh()
+    }, 8000)
     return () => window.clearInterval(timer)
   }, [open, onRefresh])
 

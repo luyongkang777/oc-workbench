@@ -249,7 +249,9 @@ mod plat {
                 return Some(Instance { path: PathBuf::new() });
             }
         };
-        let _ = listener.set_nonblocking(true);
+        // 阻塞 accept：这个线程只负责「第二个实例来叫醒」，没事时应当完全睡眠。
+        // 以前用非阻塞 + 300ms 轮询，等于空闲时每秒唤醒 3 次，整晚挂着白耗电；
+        // 进程退出时线程跟着结束，不需要靠轮询检查退出条件。
         std::thread::spawn(move || loop {
             match listener.accept() {
                 Ok((mut stream, _)) => {
@@ -259,9 +261,6 @@ mod plat {
                         ACTIVATE.store(true, Ordering::Relaxed);
                         wake();
                     }
-                }
-                Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
-                    std::thread::sleep(Duration::from_millis(300));
                 }
                 Err(_) => break,
             }

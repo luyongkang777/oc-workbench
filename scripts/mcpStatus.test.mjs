@@ -73,10 +73,11 @@ test('汇总计数：failed + needs_auth 算异常，pending 不算', () => {
   })
 })
 
-test('读数是「已连接/总数」；空列表不显示', () => {
+test('读数是「已连接/总数」；空列表也保留 0/0 入口', () => {
   const summary = summarizeMcp(normalizeMcpServers([server('a', 'connected'), server('b', 'failed', 'x')]))
   assert.equal(mcpChipLabel(summary), 'MCP 1/2')
-  assert.equal(mcpChipLabel(summarizeMcp([])), '')
+  // 没配置时不能返回空串：底栏要靠这个读数保留「去配置 MCP」的入口
+  assert.equal(mcpChipLabel(summarizeMcp([])), 'MCP 0/0')
 })
 
 test('悬停文案把异常和连接中都说清楚', () => {

@@ -16,6 +16,7 @@ import { useSessionLights } from './hooks/useSessionLights'
 import { useTheme } from './hooks/useTheme'
 import { useUiLayout } from './hooks/useUiLayout'
 import { usePanelResize } from './hooks/usePanelResize'
+import { useWindowPower } from './hooks/useWindowPower'
 import { useWorkspace } from './hooks/useWorkspace'
 
 /**
@@ -36,6 +37,8 @@ import { useWorkspace } from './hooks/useWorkspace'
 export default function App() {
   // 令牌只能经 IPC 拿：ready 之前不发任何 /api 请求，避免先刷一片 401。
   const auth = useSyncExternalStore(subscribeAuth, getAuthState)
+  // 窗口失焦/隐藏时暂停装饰动画（省电）
+  useWindowPower()
   const { themePref, setThemePref, theme } = useTheme()
   const { connected, reconnecting, retryError, retryConnect } = useConnection(auth.status)
 

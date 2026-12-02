@@ -4,8 +4,11 @@
  * 两个读数，形态对齐 DeepSeek Harness 的 composer dock：
  *   ⊙ 1 轮 4 步 · 218 tok/s      ⛁ 38.3K tok · 缓存命中 67%
  *
- * 有 MCP 数据时再接一个读数：
+ * 有 MCP 数据源时再接一个读数：
  *   ⚡ MCP 8/30   ← 已连接/总数，悬停或点击展开看每个服务器的状态
+ *
+ * 一个都没配置时也要显示 `MCP 0/0`：入口本身就是「去配置 MCP」的提示，
+ * 直接隐藏会让新机器（尤其刚装好的 macOS）看起来像没有这个功能。
  *
  * 悬停展开明细，点击钉住（点外面或 Esc 收起）。没有数据的段直接省略，
  * 不显示「— tok/s」这种占位——空读数比不显示更像坏了。
@@ -38,12 +41,19 @@ type Props = {
   stats: SessionStats
   /** MCP 服务器状态；不传就不显示这个读数（终端等场景用不到） */
   mcp?: McpServersState
+  /**
+   * 是否已连上服务端。
+   *
+   * 未连上时 MCP 列表必然是空的，不能把它说成「没配置」——入口仍然显示，
+   * 但读数标成未连接，点开也会提示先连服务端。
+   */
+  connected?: boolean
 }
 
 type Which = 'activity' | 'usage' | 'mcp'
 
 /** MCP 明细：异常排前面，每条一行；失败原因压成一行，全文进 title。 */
-function McpPanel({ state }: { state: McpServersState }) {
+function McpPanel({ state, connected }: { state: McpServersState; connected: boolean }) {
   const summary = summarizeMcp(state.servers)
   const list = sortMcpServers(state.servers)
 
@@ -61,9 +71,17 @@ function McpPanel({ state }: { state: McpServersState }) {
       {state.error ? <div className="chat-stat-note chat-stat-mcp-error">{state.error}</div> : null}
 
       <div className="chat-stat-mcp-list">
-        {list.length === 0 ? (
+        {!connected ? (
+          <div className="chat-stat-note">还没连上服务端，连上后再看 MCP 状态。</div>
+        ) : list.length === 0 ? (
           <div className="chat-stat-note">
-            {state.loading ? '正在检测…' : '没有配置 MCP 服务器'}
+            <div>{state.loading ? '正在检测…' : '没有配置 MCP 服务器'}</div>
+            {state.loading ? null : (
+              <div>
+                在 opencode.json 的 <code>mcp.servers</code> 里添加，或运行{' '}
+                <code>opencode mcp add</code>
+              </div>
+            )}
           </div>
         ) : (
           list.map((server) => <McpRow key={server.name} server={server} />)
@@ -103,7 +121,7 @@ function McpRow({ server }: { server: McpServerInfo }) {
   )
 }
 
-export default function SessionStatsBar({ stats, mcp }: Props) {
+export default function SessionStatsBar({ stats, mcp, connected = true }: Props) {
   const [open, setOpen] = useState<null | { which: Which; pinned: boolean }>(null)
   const box = useRef<HTMLDivElement | null>(null)
 
@@ -125,7 +143,16 @@ export default function SessionStatsBar({ stats, mcp }: Props) {
   }, [open])
 
   const mcpSummary = mcp ? summarizeMcp(mcp.servers) : null
-  const mcpReady = mcpSummary !== null && mcpSummary.total > 0
+  // MCP 入口不按「有没有配置」隐藏：0 个也要能点开，否则新机器上看起来像没这个功能。
+  const mcpReady = mcpSummary !== null
+  const mcpLabel =
+    connected === false ? 'MCP 未连接' : mcpSummary ? mcpChipLabel(mcpSummary) : ''
+  const mcpTitle =
+    connected === false
+      ? '还没连上服务端，连上后再看 MCP 状态'
+      : mcpSummary
+        ? mcpChipTitle(mcpSummary)
+        : ''
 
   // 三个读数都没东西可显示时整条不渲染
   if (!mcpReady && !stats.known && stats.turns === 0 && stats.steps === 0) return null
@@ -192,18 +219,18 @@ export default function SessionStatsBar({ stats, mcp }: Props) {
             mcpSummary.broken > 0 ? ' bad' : ''
           }`}
           data-composer-stat="mcp"
-          title={mcpChipTitle(mcpSummary)}
-          aria-label={mcpChipTitle(mcpSummary)}
+          title={mcpTitle}
+          aria-label={mcpTitle}
           aria-expanded={shown === 'mcp'}
           onMouseEnter={() => hover('mcp')}
           onClick={() => toggle('mcp')}
         >
           <Icon name="plug" size={13} />
-          <span className="chat-stat-text">{mcpChipLabel(mcpSummary)}</span>
+          <span className="chat-stat-text">{mcpLabel}</span>
         </button>
       ) : null}
 
-      {shown === 'mcp' && mcp ? <McpPanel state={mcp} /> : null}
+      {shown === 'mcp' && mcp ? <McpPanel state={mcp} connected={connected} /> : null}
 
       {shown && shown !== 'mcp' ? (
         <div className="chat-stat-pop" role="dialog" aria-label="会话统计">

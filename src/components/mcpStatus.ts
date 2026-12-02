@@ -108,9 +108,13 @@ export function summarizeMcp(servers: McpServerInfo[]): McpSummary {
   return summary
 }
 
-/** 统计条上的短读数：`MCP 8/30`；一个都没有时返回空串（不显示占位）。 */
+/**
+ * 统计条上的短读数：`MCP 8/30`。
+ *
+ * 一个都没配时也要给出 `MCP 0/0`：入口本身就是「去配置 MCP」的提示，
+ * 返回空串会让底栏整块消失，macOS 这种全新环境看上去就像功能缺失。
+ */
 export function mcpChipLabel(summary: McpSummary): string {
-  if (summary.total === 0) return ''
   return `MCP ${summary.connected}/${summary.total}`
 }
 

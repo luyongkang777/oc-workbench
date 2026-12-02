@@ -19,8 +19,11 @@ use std::time::Duration;
 
 use crate::auth::Backend;
 
-/// 采样间隔。请求走本机回环（几十毫秒），4 秒一次的开销可以忽略。
-const POLL: Duration = Duration::from_secs(4);
+/// 空闲采样间隔：没有会话在跑时灯不会变色，8 秒一次足够。
+/// 有会话在跑时用 [`POLL_BUSY`] 快点收尾，别让灯黄完还停在那里。
+const POLL_IDLE: Duration = Duration::from_secs(8);
+/// 忙时采样间隔：让「跑完了」尽快反映到手机/其他设备的灯上。
+const POLL_BUSY: Duration = Duration::from_secs(2);
 /// 会话列表最多看这么多条：正在生成的会话一定在最前面（按时间倒序）。
 const LIMIT: usize = 40;
 const TIMEOUT: Duration = Duration::from_secs(3);
@@ -36,7 +39,13 @@ pub fn snapshot() -> (bool, u32) {
 /// 起后台采样线程。只起一次（main 启动时调用）。
 pub fn spawn(backend: Arc<RwLock<Option<Backend>>>) {
     std::thread::spawn(move || loop {
-        std::thread::sleep(POLL);
+        // 先按上一轮结果决定睡多久：空闲时少打一半请求，忙时保持灵敏
+        let delay = if BUSY.load(Ordering::SeqCst) {
+            POLL_BUSY
+        } else {
+            POLL_IDLE
+        };
+        std::thread::sleep(delay);
         let count = match read_backend(&backend) {
             Some((base, cookie)) => count_running(&base, &cookie).unwrap_or(0),
             // 后端没连上：不可能是「正在跑」，否则断线后黄灯会一直亮着。

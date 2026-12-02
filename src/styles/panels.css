@@ -1917,16 +1917,23 @@ body.resizing .col-resizer::after {
   animation: tab-light-breathe 1.4s ease-in-out infinite;
 }
 
-/* 呼吸：不是硬开关，亮起来时带一点光晕，落到暗部只剩轮廓 */
+/* 呼吸：不是硬开关，亮起来时带一点光晕，落到暗部只剩轮廓。
+   只动 opacity/transform：box-shadow 是不可合成属性，每帧都要重绘一小块，
+   多个项目灯一起呼吸时会持续占 GPU；光晕改成静态，呼吸只做明暗和缩放。 */
+.project-tab-light.running,
+.chat-session-light.running {
+  box-shadow: 0 0 6px 1px var(--warn);
+}
+
 @keyframes tab-light-breathe {
   0%,
   100% {
     opacity: 0.4;
-    box-shadow: 0 0 0 0 transparent;
+    transform: scale(0.92);
   }
   50% {
     opacity: 1;
-    box-shadow: 0 0 6px 1px var(--warn);
+    transform: scale(1);
   }
 }
 

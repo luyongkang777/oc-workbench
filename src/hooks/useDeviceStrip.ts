@@ -8,6 +8,7 @@ import {
   getGatewayUrl,
   type GatewayDevice,
 } from '../api/gateway'
+import { pollInterval } from '../api/visibility'
 
 /**
  * 同账号下的在线电脑（手机/桌面顶部的设备切换条）。
@@ -86,7 +87,8 @@ export function useDeviceStrip(): DeviceStripState {
       let ok = true
       if (!document.hidden) ok = await load()
       if (stopped) return
-      timer = window.setTimeout(tick, ok ? POLL_MS : RETRY_MS)
+      // 设备条不是关键指标：失焦减半、隐藏减到 1/4，避免后台常驻时白打网关
+      timer = window.setTimeout(tick, pollInterval(ok ? POLL_MS : RETRY_MS))
     }
 
     void tick()

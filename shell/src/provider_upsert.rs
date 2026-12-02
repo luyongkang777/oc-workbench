@@ -20,14 +20,25 @@ pub(crate) fn upsert_provider(
     // 账号同步会把它原样带到另一台机器 —— 前缀对不上 404、密钥对不上 401（换机实测）。
     // 写入是唯一收口的地方，这里按本机重建，不再只靠启动时自愈。
     let is_workbuddy = crate::workbuddy_store::is_local_url(&base_url);
-    let adopted = is_workbuddy.then(|| {
+    let adopted = if is_workbuddy {
         crate::workbuddy_store::adopt_local(
             &base_url,
             crate::relay::port(),
             &crate::remote_auth::remote_base(),
             &crate::workbuddy::local_key(),
         )
-    }).flatten();
+    } else if id == "maxi" && crate::maxi_auth::is_local_url(&base_url) {
+        // 码栖同样是「本机转发地址」：账号同步会把上一台机器的 /u/<id> 前缀
+        // 和旧密钥一起带过来，写入这里按本机重建，和启动自愈形成双保险。
+        crate::maxi_auth::adopt_local(
+            &base_url,
+            crate::relay::port(),
+            &crate::remote_auth::remote_base(),
+            &crate::maxi_auth::local_key(),
+        )
+    } else {
+        None
+    };
     let (base_url, api_key) = match adopted {
         Some((url, key)) => (url, key),
         None => (base_url.to_string(), api_key.to_string()),

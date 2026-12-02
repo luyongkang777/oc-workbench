@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { isRemoteHost } from '../api/auth'
 import { getSession } from '../api/chat'
-import { onPageVisible, pageVisible } from '../api/visibility'
+import { onPageFocus, pageVisible, pollInterval } from '../api/visibility'
 import {
   LOCAL_INTERVALS,
   NO_STOP_GUARD,
@@ -88,7 +88,9 @@ export function useChatRunning(connected: boolean, currentID: string | null) {
         failures >= MAX_FAILURES
           ? pollDelay(intervals, false) * 2
           : pollDelay(intervals, running)
-      timer = window.setTimeout(() => void tick(), delay)
+      // 失焦/隐藏时整体放慢：这里只驱动当前会话的按钮和灯，
+      // 真正的跨会话灯由 useSessionLights 负责，不需要两套都在前台频率上跑。
+      timer = window.setTimeout(() => void tick(), pollInterval(delay))
     }
 
     async function tick() {
@@ -123,8 +125,9 @@ export function useChatRunning(connected: boolean, currentID: string | null) {
 
     void tick()
 
-    // 从后台切回来立刻补一次：隐藏期间没轮询，别让状态多等一个周期
-    const offVisible = onPageVisible(() => {
+    // 从后台/别的窗口切回来立刻补一次：后台期间放慢了，别让状态多等一个周期。
+    // onPageFocus 同时监听 focus 和 visibilitychange，只注册一次就不会重复请求。
+    const offFocus = onPageFocus(() => {
       window.clearTimeout(timer)
       void tick()
     })
@@ -132,7 +135,7 @@ export function useChatRunning(connected: boolean, currentID: string | null) {
     return () => {
       alive = false
       window.clearTimeout(timer)
-      offVisible()
+      offFocus()
     }
   }, [connected, currentID])
 

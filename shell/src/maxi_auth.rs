@@ -335,13 +335,50 @@ pub fn status_json() -> Value {
     })
 }
 
-// ---------- 端口自愈 ----------
+// ---------- 地址自愈 ----------
 
-/// 把本地转发地址的端口换成本次启动的端口；不是转发地址就返回 None。
-pub fn with_port(base: &str, port: u16) -> Option<String> {
-    let rest = base.strip_prefix("http://")?;
+/// 本机转发地址 → 本次启动的地址（端口 + 设备前缀）。
+///
+/// 账号同步/换设备会把上一台机器的 `/u/<id>` 前缀和端口一起带过来。
+/// 只换端口修不回来：前缀不匹配的请求在服务端 `strip_base` 就被 404 掉，
+/// 界面上只会看到「Provider request failed with HTTP 404」。
+///
+/// 不是本机转发地址（用户自己填的中转站）返回 None，不能乱改。
+pub fn align_base(url: &str, port: u16, current_base: &str) -> Option<String> {
+    if port == 0 {
+        return None;
+    }
+    let (name, _) = split_local(url)?;
+    Some(format!(
+        "http://{name}:{port}{}/local/maxi/v1",
+        current_base.trim_end_matches('/')
+    ))
+}
+
+/// 写入 provider 时把本机转发地址换成**这台机器**的：端口、设备前缀、密钥一次对齐。
+///
+/// 返回 `None` 表示不是本机转发地址（用户自己填的中转站），调用方按原样写。
+pub fn adopt_local(
+    url: &str,
+    port: u16,
+    current_base: &str,
+    fresh_key: &str,
+) -> Option<(String, String)> {
+    align_base(url, port, current_base).map(|url| (url, fresh_key.to_string()))
+}
+
+/// 是不是本机的码栖转发地址（`127.0.0.1`/`localhost` + 路径以 `/local/maxi/v1` 结尾）。
+///
+/// 只有这种地址才能按本机端口/前缀重建；用户自己填的中转站一律不动。
+pub fn is_local_url(url: &str) -> bool {
+    split_local(url).is_some()
+}
+
+/// 取出（主机名, 路径），不是本机转发地址返回 None。
+fn split_local(url: &str) -> Option<(&str, &str)> {
+    let rest = url.trim().strip_prefix("http://")?;
     let (host, path) = rest.split_once('/')?;
-    let (name, old_port) = host.rsplit_once(':')?;
+    let name = host.rsplit_once(':').map(|(name, _)| name).unwrap_or(host);
     if name != "127.0.0.1" && name != "localhost" {
         return None;
     }
@@ -349,14 +386,15 @@ pub fn with_port(base: &str, port: u16) -> Option<String> {
     if !(path == "local/maxi/v1" || path.ends_with("/local/maxi/v1")) {
         return None;
     }
-    if old_port.parse::<u16>().ok()? == port {
-        return None;
-    }
-    Some(format!("http://{name}:{port}/{path}"))
+    Some((name, path))
 }
 
-/// 启动时把 `provider.maxi.options.baseURL` 校正到本次端口。
-pub fn heal_provider_port(port: u16) {
+/// 启动时把 `provider.maxi` 的地址与密钥对齐到这台机器。
+///
+/// 端口、设备前缀、本地密钥任意一项不一致都要写回：opencode 拿着上一台
+/// 机器的地址来请求本地服务，只会得到 404（前缀不对）或 401（密钥不对），
+/// 而用户看到的是「模型调用失败」。
+pub fn heal_provider(port: u16) {
     if port == 0 {
         return;
     }
@@ -367,16 +405,26 @@ pub fn heal_provider_port(port: u16) {
     if error.is_some() {
         return;
     }
-    let base = value
+    let options = value
         .get("provider")
         .and_then(|providers| providers.get("maxi"))
-        .and_then(|entry| entry.get("options"))
+        .and_then(|entry| entry.get("options"));
+    let base = options
         .and_then(|options| options.get("baseURL"))
         .and_then(Value::as_str)
         .unwrap_or("");
-    let Some(next) = with_port(base, port) else {
+    let key = options
+        .and_then(|options| options.get("apiKey"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let Some(next) = align_base(base, port, &crate::remote_auth::remote_base()) else {
         return;
     };
+    let fresh_key = local_key();
+    let key_stale = key != fresh_key;
+    if next == base && !key_stale {
+        return;
+    }
     let saved = crate::provider_store::save_config(&path, |map| {
         let entry = map
             .get_mut("provider")
@@ -390,11 +438,18 @@ pub fn heal_provider_port(port: u16) {
         let options = options
             .as_object_mut()
             .ok_or_else(|| "maxi 的 options 不是对象".to_string())?;
-        options.insert("baseURL".to_string(), Value::String(next));
+        options.insert("baseURL".to_string(), Value::String(next.clone()));
+        if key_stale {
+            options.insert("apiKey".to_string(), Value::String(fresh_key.clone()));
+        }
         Ok(())
     });
     if saved.is_ok() {
-        crate::append_log(&format!("[maxi] 已把转发地址校正到端口 {port}\n"));
+        crate::append_log(&format!(
+            "[maxi] 已把转发地址对齐到本机（端口 {port}，前缀 {}）{}\n",
+            crate::remote_auth::remote_base(),
+            if key_stale { "，密钥换成本机" } else { "" }
+        ));
     }
 }
 
@@ -411,5 +466,42 @@ mod tests {
         assert!(!auth.configured());
         auth.device_id = "d".into();
         assert!(auth.configured());
+    }
+
+    #[test]
+    fn aligns_stale_prefix_and_port() {
+        // 上一台机器同步过来的地址：前缀、端口都不是本机的
+        let stale = "http://127.0.0.1:17800/u/5d3952dea9fb12b8/local/maxi/v1";
+        assert_eq!(
+            align_base(stale, 18001, "/u/31f3794fcd3cf9ff").as_deref(),
+            Some("http://127.0.0.1:18001/u/31f3794fcd3cf9ff/local/maxi/v1")
+        );
+        // 本来就是对的：结果相同，调用方据此跳过写盘
+        let ok = "http://127.0.0.1:18001/u/31f3794fcd3cf9ff/local/maxi/v1";
+        assert_eq!(align_base(ok, 18001, "/u/31f3794fcd3cf9ff").as_deref(), Some(ok));
+        // 单机模式（无前缀）
+        assert_eq!(
+            align_base("http://localhost:1234/local/maxi/v1", 18001, "").as_deref(),
+            Some("http://localhost:18001/local/maxi/v1")
+        );
+    }
+
+    #[test]
+    fn adopt_local_rewrites_prefix_and_key() {
+        let stale = "http://127.0.0.1:17800/u/5d3952dea9fb12b8/local/maxi/v1";
+        let (url, key) = adopt_local(stale, 17800, "/u/31f3794fcd3cf9ff", "maxi-new").unwrap();
+        assert_eq!(url, "http://127.0.0.1:17800/u/31f3794fcd3cf9ff/local/maxi/v1");
+        assert_eq!(key, "maxi-new");
+        // 外部中转站不认领
+        assert!(adopt_local("https://relay.example/v1", 17800, "/u/x", "maxi-new").is_none());
+    }
+
+    #[test]
+    fn leaves_foreign_urls_alone() {
+        // 用户自己填的中转站，不能改写
+        assert_eq!(align_base("https://relay.example/v1", 18001, "/u/x"), None);
+        assert_eq!(align_base("https://127.0.0.1:443/local/maxi/v1", 18001, ""), None);
+        assert_eq!(align_base("not a url", 18001, ""), None);
+        assert_eq!(align_base("http://127.0.0.1:17800/v1", 18001, ""), None);
     }
 }

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 
 import { listMessages, listSubagentTree, type SessionInfo } from '../api/chat'
+import { pageVisible } from '../api/visibility'
 import {
   isExpanded,
   buildSubagentRows,
@@ -82,10 +83,16 @@ export default function SubagentPanel({ sessionID, connected, onOpen, mode, onTo
   const leavesRef = useRef<Record<string, number>>({})
 
   // ---- 每秒刷新一次耗时（不发请求）
+  // 面板收起或窗口隐藏时没有可见的耗时数字，别让这个 1 秒心跳常驻。
   useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), TICK_MS)
+    if (mode === 'closed') return
+    // 收起期间没刷新，展开时先对齐一次，别让耗时先显示上一秒的旧值
+    setNow(Date.now())
+    const timer = window.setInterval(() => {
+      if (pageVisible()) setNow(Date.now())
+    }, TICK_MS)
     return () => window.clearInterval(timer)
-  }, [])
+  }, [mode])
 
   // ---- 轮询子会话树
   useEffect(() => {

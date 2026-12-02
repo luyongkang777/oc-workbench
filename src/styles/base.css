@@ -364,6 +364,18 @@ body {
   color: #fff;
 }
 
+/* 窗口失焦 / 最小化时暂停所有无限动画：
+   呼吸灯、转圈、进度条在没人看的时候继续跑只是持续唤醒 GPU。
+   暂停而不是移除，回到前台会从原进度继续，状态不受影响。 */
+html[data-window-state='blur'] *,
+html[data-window-state='hidden'] *,
+html[data-window-state='blur'] *::before,
+html[data-window-state='hidden'] *::before,
+html[data-window-state='blur'] *::after,
+html[data-window-state='hidden'] *::after {
+  animation-play-state: paused !important;
+}
+
 /* ---------- 连接状态 ---------- */
 .status-dot {
   width: 6px;

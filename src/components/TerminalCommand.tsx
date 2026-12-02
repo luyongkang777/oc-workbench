@@ -5,6 +5,7 @@ import {
   removeTerminal,
   runInTerminal,
 } from '../api/terminal'
+import { pageVisible } from '../api/visibility'
 
 /** 一次性命令块：输入 → 执行 → 轮询输出直到退出。 */
 
@@ -32,8 +33,11 @@ async function pollUntilDone(
   onUpdate: (text: string, done: boolean, exitCode?: number) => void,
 ): Promise<boolean> {
   let lastText = ''
-  for (let i = 0; i < POLL_LIMIT; i += 1) {
-    await sleep(POLL_MS)
+  // 用绝对截止时间而不是循环次数：隐藏时轮询间隔变长，不能把 60 秒超时拖成 4 分钟。
+  const deadline = Date.now() + POLL_LIMIT * POLL_MS
+  while (Date.now() < deadline) {
+    // 窗口隐藏时把 250ms 拉到 1s：命令在后台跑，没人盯着输出，少四倍唤醒
+    await sleep(pageVisible() ? POLL_MS : 1000)
     if (!alive.value) return false
     const snap = await readTerminal(ptyID)
     if (!alive.value) return false

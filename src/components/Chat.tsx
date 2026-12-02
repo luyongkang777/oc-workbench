@@ -2024,7 +2024,7 @@ export default function Chat({
           userTouchedRef.current = true
           removeAttachment(id)
         }}
-        footer={<SessionStatsBar stats={stats} mcp={mcpApi} />}
+        footer={<SessionStatsBar stats={stats} mcp={mcpApi} connected={connected} />}
       />
     </div>
   )

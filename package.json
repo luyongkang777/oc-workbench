@@ -8,6 +8,7 @@
     "build": "tsc --noEmit && vite build",
     "build:exe": "node scripts/build-exe.mjs",
     "package:mac": "node scripts/package-mac.mjs",
+    "package:dmg": "node scripts/package-dmg.mjs",
     "preview": "vite preview",
     "verify:compact": "node scripts/verify-compact-notice.mjs",
     "verify:tools": "node scripts/verify-tool-output.mjs",

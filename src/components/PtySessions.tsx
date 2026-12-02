@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { killPty, listSessionTerminals, readTerminal, type PtyInfo } from '../api/terminal'
+import { onPageVisible, pageVisible, pollInterval } from '../api/visibility'
 import { cleanTerminalOutput } from './shellText'
 
 /**
@@ -80,9 +81,26 @@ function usePtyList(sessionID: string | undefined, root: string, connected: bool
     if (!connected || !root || !sessionID || !visible) return
     let alive = true
     let inFlight = false
+    let timer = 0
+
+    const schedule = () => {
+      if (!alive) return
+      // 可见性回调和「上一轮完成」可能同时排下一次，先清旧的避免叠定时器
+      window.clearTimeout(timer)
+      timer = window.setTimeout(refresh, pollInterval(LIST_MS))
+    }
 
     async function refresh() {
-      if (inFlight) return
+      if (!alive) return
+      // 窗口隐藏时跳过请求，只保留一个长周期的唤醒，切回来立即恢复
+      if (!pageVisible()) {
+        schedule()
+        return
+      }
+      if (inFlight) {
+        schedule()
+        return
+      }
       inFlight = true
       try {
         const fresh = await listSessionTerminals(sessionID as string, root)
@@ -93,14 +111,19 @@ function usePtyList(sessionID: string | undefined, root: string, connected: bool
         if (alive) setError((err as Error).message)
       } finally {
         inFlight = false
+        schedule()
       }
     }
 
     void refresh()
-    const timer = window.setInterval(refresh, LIST_MS)
+    const offVisible = onPageVisible(() => {
+      window.clearTimeout(timer)
+      void refresh()
+    })
     return () => {
       alive = false
-      window.clearInterval(timer)
+      window.clearTimeout(timer)
+      offVisible()
     }
   }, [connected, root, sessionID, visible, tick])
 
@@ -116,29 +139,45 @@ function usePtySnapshot(selected: string | null, isRunning: boolean) {
     if (!selected) return
     let alive = true
     let timer = 0
+    let inFlight = false
 
     async function pull() {
+      // 窗口隐藏时终端不会有人看：保留低频唤醒，切回来立刻继续
+      if (!alive || !pageVisible()) {
+        if (isRunning) timer = window.setTimeout(pull, pollInterval(SNAP_MS))
+        return
+      }
+      // 可见性回调可能在一次拉取途中再叫一次，别叠请求
+      if (inFlight) return
+      inFlight = true
       try {
         const snap = await readTerminal(selected as string)
         if (!alive) return
         setSnapshot(snap.text)
         setError(null)
-        if (isRunning) timer = window.setTimeout(pull, SNAP_MS)
+        if (isRunning) timer = window.setTimeout(pull, pollInterval(SNAP_MS))
       } catch (err) {
         if (!alive) return
         const message = (err as Error).message
         setError(message)
         // 「已经不在了」是终态，别继续打；其余（网络/5xx）下一拍重试
         if (isRunning && !message.includes('已经不在了')) {
-          timer = window.setTimeout(pull, SNAP_MS)
+          timer = window.setTimeout(pull, pollInterval(SNAP_MS))
         }
+      } finally {
+        inFlight = false
       }
     }
 
     void pull()
+    const offVisible = onPageVisible(() => {
+      window.clearTimeout(timer)
+      void pull()
+    })
     return () => {
       alive = false
       window.clearTimeout(timer)
+      offVisible()
     }
   }, [selected, isRunning])
 

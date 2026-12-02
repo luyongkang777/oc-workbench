@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import { listSessions, type SessionInfo } from '../api/chat'
 import { runningDirectories, sameSet, type SessionLike } from '../components/projectStatus.ts'
 import { isRemoteHost } from '../api/auth'
+import { onPageFocus, pollInterval } from '../api/visibility'
 
 /**
  * 轮询间隔。
@@ -13,7 +14,9 @@ import { isRemoteHost } from '../api/auth'
  * 远程降到 4 秒 / 空闲 10 秒，桌面端保持原来的 1.5 秒。
  */
 const LOCAL_POLL_MS = 1500
-const LOCAL_IDLE_MS = 1500
+// 空闲时没有灯要变色，1.5 秒纯属白查；5 秒足够在「别的客户端新起会话」时
+// 让灯亮起来，启动一个会话后再回到快档。原来这里和运行中同频，是个耗电漏洞。
+const LOCAL_IDLE_MS = 5000
 const REMOTE_POLL_MS = 4000
 const REMOTE_IDLE_MS = 10_000
 
@@ -74,15 +77,16 @@ export function useSessionLights(connected: boolean, projectCount: number): Sess
     let timer = 0
 
     // 自适应间隔：有会话在跑（含子会话）就勤查，全空闲就放慢。
-    // 手机上常驻页面时，空闲期的请求量能降到原来的 1/4。
+    // 再乘一层窗口状态：失焦减半、隐藏减到 1/4，后台常驻时不再按前台心跳打。
     const schedule = (delay = intervalMs(false)) => {
-      if (alive) timer = window.setTimeout(tick, delay)
+      if (alive) timer = window.setTimeout(tick, pollInterval(delay))
     }
 
     async function tick() {
-      // 窗口在后台/最小化时不查：没人看灯，省掉无意义的请求
+      // 窗口在后台/最小化时不查：没人看灯，省掉无意义的请求。
+      // 按空闲档重排，不用运行档：回到前台会立刻补查一次。
       if (document.hidden) {
-        schedule()
+        schedule(intervalMs(true))
         return
       }
       try {
@@ -112,9 +116,15 @@ export function useSessionLights(connected: boolean, projectCount: number): Sess
     }
 
     void tick()
+    // 从别的窗口切回来立刻补一次，不用等后台档的长周期
+    const offFocus = onPageFocus(() => {
+      window.clearTimeout(timer)
+      void tick()
+    })
     return () => {
       alive = false
       window.clearTimeout(timer)
+      offFocus()
     }
   }, [connected, projectCount])
 

@@ -9,6 +9,7 @@ import {
 } from '../api/localfs'
 
 import { isRemoteHost } from '../api/auth'
+import { pollInterval } from '../api/visibility'
 type Props = {
   root: string
   onOpenFile: (relPath: string, line?: number, edit?: boolean) => void
@@ -55,10 +56,13 @@ const ROW_HEIGHT = 27
 const OVERSCAN_ROWS = 10
 /**
  * 已加载目录的轮询间隔：够快看到 agent 新写的文件，又不至于把本地服务打满。
- * 远程访问下每个请求 60~90ms，本机那套 2 秒太密；远程 5 秒对「文件被改了」足够。
+ *
+ * 每轮要按「已展开目录数」发请求，展开 10 个目录时 2 秒一轮就是 5 req/s；
+ * 文件树只是辅助视图，4 秒已经能看出 agent 刚写的文件，失焦后再自动减半。
+ * 远程访问下每个请求 60~90ms，再放慢到 8 秒。
  */
-const LOCAL_POLL_MS = 2000
-const REMOTE_POLL_MS = 5000
+const LOCAL_POLL_MS = 4000
+const REMOTE_POLL_MS = 8000
 
 function baseName(relPath: string): string {
   const trimmed = relPath.replace(/[\\/]+$/, '')
@@ -303,24 +307,41 @@ export default function FileTree({
         if (showHiddenRef.current) return true
         return !rel.split(/[\\/]/).some((part) => HIDDEN.has(part))
       })
+    // 用「完成后再排下一轮」代替固定 setInterval：目录多、单轮慢时不会叠请求，
+    // 也能把轮询间隔交给 pollInterval 按窗口状态动态拉长。
+    const base = isRemoteHost() ? REMOTE_POLL_MS : LOCAL_POLL_MS
+    let timer = 0
+    const schedule = () => {
+      // 先清旧的：可见性回调和「上一轮完成」可能同时排下一次，不清会叠出两个定时器
+      window.clearTimeout(timer)
+      timer = window.setTimeout(tick, pollInterval(base))
+    }
     const tick = () => {
       // 窗口不可见时没必要打请求；切回来会立刻补一次
-      if (document.visibilityState !== 'visible') return
-      if (pollingRef.current) return
+      if (document.visibilityState !== 'visible' || pollingRef.current) {
+        schedule()
+        return
+      }
       const dirs = loadedDirs()
-      if (dirs.length === 0) return
+      if (dirs.length === 0) {
+        schedule()
+        return
+      }
       pollingRef.current = true
       void Promise.all(dirs.map((rel) => load(rel, true))).finally(() => {
         pollingRef.current = false
+        schedule()
       })
     }
-    const timer = window.setInterval(tick, isRemoteHost() ? REMOTE_POLL_MS : LOCAL_POLL_MS)
+    schedule()
     const onVisible = () => {
-      if (document.visibilityState === 'visible') tick()
+      if (document.visibilityState !== 'visible') return
+      window.clearTimeout(timer)
+      tick()
     }
     document.addEventListener('visibilitychange', onVisible)
     return () => {
-      window.clearInterval(timer)
+      window.clearTimeout(timer)
       document.removeEventListener('visibilitychange', onVisible)
     }
   }, [load])

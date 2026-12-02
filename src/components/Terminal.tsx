@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { listSubagentTree } from '../api/chat'
+import { pageVisible } from '../api/visibility'
 import { stateOf } from './subagent'
 import PtySessions from './PtySessions'
 import ShellSessions from './ShellSessions'
@@ -44,6 +45,8 @@ function useSubagentCount(sessionID: string | undefined, connected: boolean): nu
     let alive = true
 
     async function refresh() {
+      // 终端面板隐藏/窗口最小化时没人看这个数字，不必每 6 秒爬一次子会话树
+      if (!pageVisible()) return
       try {
         const nodes = await listSubagentTree(sessionID as string)
         if (!alive) return

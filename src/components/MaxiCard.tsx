@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { withBase } from '../api/base'
 import { getMaxiStatus, importMaxi, logoutMaxi, type MaxiStatus } from '../api/maxi'
 import type { ProviderController } from '../hooks/useProviderPanel'
+import { currentPlatform } from '../api/platform'
 import { MAXI_PRESET } from './providerForm'
 import MaxiBindModal from './MaxiBindModal'
 import maxiIcon from '../assets/providers/maxi.png'
@@ -89,7 +90,7 @@ export default function MaxiCard({ controller, open }: Props) {
     await load()
   }, [load])
 
-  let subtitle = '未接入 · 点一下扫码或导入'
+  let subtitle = currentPlatform() === 'windows' ? '未接入 · 点一下扫码或导入' : '未接入 · 点一下扫码绑定'
   if (busy) subtitle = '正在导入…'
   else if (configured) {
     const who = status?.deviceName || status?.deviceId || ''
