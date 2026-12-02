@@ -202,3 +202,72 @@ test('空输入直接返回，不发任何请求', async () => {
   assert.deepEqual(await locateFile('   ', { root: 'F:\\a' }, io), [])
   assert.deepEqual(io.calls, [])
 })
+
+test('POSIX 根目录拼接与定位（/laptop.txt 不丢前导斜杠）', async () => {
+  assert.equal(joinRoot('/', 'laptop.txt'), '/laptop.txt')
+  assert.equal(joinRoot('/', ''), '/')
+
+  const io = fakeIo({ exists: ['/laptop.txt'] })
+  const hits = await locateFile('/laptop.txt', { root: '/Users/lu/proj' }, io)
+  assert.deepEqual(hits, [{ abs: '/laptop.txt', root: '/', path: 'laptop.txt', how: 'exact' }])
+})
+
+test('外部文件只查已记录项目，不爬外部系统上级目录', async () => {
+  const io = fakeIo({
+    files: { '/Users/lu/proj': { 'laptop.txt': ['data/laptop.txt'] } },
+  })
+  const hits = await locateFile('laptop.txt', { root: '', projects: ['/Users/lu/proj'] }, io)
+  assert.deepEqual(hits, [
+    {
+      abs: '/Users/lu/proj/data/laptop.txt',
+      root: '/Users/lu/proj',
+      path: 'data/laptop.txt',
+      how: 'basename',
+    },
+  ])
+  assert.equal(io.calls.some(([, root]) => root === '/opt' || root === '/opt/cgw'), false)
+})
+
+test('盘符根的文件：定位 root 必须是 C:/，不能是「C 盘当前目录」C:', async () => {
+  const io = fakeIo({ exists: ['C:\\a.txt'] })
+  const hits = await locateFile('C:\\a.txt', { root: 'F:\\opencode' }, io)
+  assert.deepEqual(hits, [{ abs: 'C:\\a.txt', root: 'C:/', path: 'a.txt', how: 'exact' }])
+  // Windows 上 "C:" 是盘符相对路径，stat 会去 C 盘当前目录找，表现为明明存在却 404
+  assert.deepEqual(io.calls, [['stat', 'C:/', 'a.txt']])
+})
+
+test('工作区根目录（/ 或 C:\\）不会被作用域计算丢掉', () => {
+  assert.deepEqual(scopeRoots('/', ['/Users/lu/proj']), ['/', '/Users/lu/proj'])
+  assert.deepEqual(scopeRoots('C:\\', ['F:/proj']), ['C:/', 'F:/proj'])
+  assert.deepEqual(scopeRoots('C:/', ['F:/proj']), ['C:/', 'F:/proj'])
+})
+
+test('混合平台项目：每个作用域按自己的分隔符归一，不被第一个项目带偏', async () => {
+  const io = fakeIo({ exists: ['/Users/lu/proj/data/a.mjs'] })
+  const hits = await locateFile(
+    'data/a.mjs',
+    { root: '', projects: ['F:\\win', '/Users/lu/proj'] },
+    io,
+  )
+  assert.deepEqual(hits, [
+    {
+      abs: '/Users/lu/proj/data/a.mjs',
+      root: '/Users/lu/proj',
+      path: 'data/a.mjs',
+      how: 'exact',
+    },
+  ])
+  assert.deepEqual(
+    io.calls.find(([, root]) => root === '/Users/lu/proj'),
+    ['stat', '/Users/lu/proj', 'data/a.mjs'],
+  )
+})
+
+test('按文件名定位不递归父目录（避免扫到 Downloads/Documents 触发权限弹窗）', async () => {
+  const io = fakeIo()
+  await locateFile('nope.mjs', { root: '/Users/lu/proj/opencode工作台' }, io)
+  const findRoots = io.calls.filter(([kind]) => kind === 'find').map(([, root]) => root)
+  // 只扫当前工作区（有项目时再加项目），不扫 /Users/lu/proj、/Users/lu
+  assert.deepEqual(findRoots, ['/Users/lu/proj/opencode工作台'])
+  assert.equal(io.calls.some(([kind, root]) => kind === 'find' && root === '/Users/lu'), false)
+})

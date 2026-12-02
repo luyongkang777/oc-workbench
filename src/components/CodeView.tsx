@@ -95,7 +95,7 @@ const NO_PROJECTS: readonly string[] = []
  * 权限不足则换目录也打不开，硬去找只会给出误导性的「在别处找到」。
  */
 function isMissingPath(message: string): boolean {
-  return /文件不存在|not found|ENOENT/i.test(message)
+  return /文件不存在|目录不存在|not found|ENOENT/i.test(message)
 }
 
 /**
@@ -1020,10 +1020,11 @@ export default function CodeView({
             重试
           </button>
         </div>
-        {/* 只有「文件不存在」才去别处找；超时/权限这类错误找也白找，反而误导 */}
+        {/* 只有「文件/目录不存在」才去别处找；超时/权限这类错误找也白找，反而误导。
+            外部文件不爬它的系统上级目录（如 /opt 或 /Users/lu），只去已记录项目里找同名文件。 */}
         {isMissingPath(statError) ? (
           <LocateHint
-            root={root}
+            root={externalRoot ? '' : root}
             path={path}
             projects={locateProjects}
             onOpen={(absPath) => onOpenFile?.(absPath)}

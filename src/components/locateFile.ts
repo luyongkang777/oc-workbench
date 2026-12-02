@@ -64,6 +64,23 @@ function trimEnd(path: string): string {
   return String(path ?? '').replace(/[\\/]+$/, '')
 }
 
+/**
+ * 作用域根的归一：去掉尾分隔符，但**保留**根目录本身。
+ *
+ * `trimEnd('/')` 会得到空串，`trimEnd('C:/')` 会得到 `C:`——后者在 Windows 上
+ * 是「该盘当前目录」而不是盘符根。定位接口按 root 做 canonicalize，传错了就会
+ * 去别的目录找文件，表现为明明存在却 404。
+ */
+function normRoot(path: string): string {
+  const raw = String(path ?? '').trim()
+  if (!raw) return ''
+  // POSIX 根要保留；纯反斜杠交给 trimEnd 变成空串丢弃（不是有效工作区根）。
+  if (/^\/+$/.test(raw)) return '/'
+  const trimmed = trimEnd(raw)
+  if (/^[a-zA-Z]:$/.test(trimmed)) return `${trimmed}/`
+  return trimmed
+}
+
 /** 绝对路径判定：盘符（`C:\`）、UNC（`\\host\share`）或 POSIX（`/Users/...`）。 */
 export function isAbsPath(path: string): boolean {
   const text = String(path ?? '')
@@ -103,16 +120,17 @@ export function scopeRoots(
   const out: string[] = []
   const seen = new Set<string>()
   const push = (raw: string | null | undefined) => {
-    const trimmed = trimEnd(String(raw ?? '').trim())
+    const trimmed = normRoot(String(raw ?? ''))
     if (!trimmed) return
-    const key = normKey(trimmed)
-    if (!key || seen.has(key)) return
+    // normKey('/') 是空串，根目录要用原值当去重键，否则会被自己丢掉。
+    const key = normKey(trimmed) || trimmed.toLowerCase()
+    if (seen.has(key)) return
     seen.add(key)
     out.push(trimmed)
   }
 
   push(root)
-  let cursor = trimEnd(root)
+  let cursor = normRoot(root)
   for (let level = 0; level < parents; level += 1) {
     const up = parentOf(cursor)
     if (!up) break
@@ -154,11 +172,13 @@ export function platformOf(root: string): Platform {
  * `F:\...` 路径时，用当前平台会拼出 `F:\a\.tmp/b.mjs` 这种混合分隔符。
  */
 export function joinRoot(root: string, rel: string, platform?: Platform): string {
-  const dir = trimEnd(root)
+  const raw = String(root ?? '')
+  const dir = /^\/+$/.test(raw) ? '/' : trimEnd(raw)
   const target = platform ?? platformOf(dir)
   const tail = normalizeRel(rel, target)
   if (!tail) return dir
   if (!dir) return tail
+  if (dir === '/') return `/${tail}`
   const sep = target === 'windows' ? '\\' : '/'
   return `${dir}${sep}${tail}`
 }
@@ -224,7 +244,10 @@ export async function locateFile(
 
   // 绝对路径：只有它自己一个作用域，别去别处按同名乱找
   if (isAbsPath(raw)) {
-    const dir = raw.slice(0, Math.max(raw.lastIndexOf('\\'), raw.lastIndexOf('/')))
+    const cut = Math.max(raw.lastIndexOf('\\'), raw.lastIndexOf('/'))
+    const head = cut === 0 && raw.startsWith('/') ? '/' : raw.slice(0, cut)
+    // 盘符根单独补分隔符：Windows 上 `C:` 是「该盘当前目录」，`C:/` 才是盘符根。
+    const dir = /^[a-zA-Z]:$/.test(head) ? `${head}/` : head
     const name = baseNameOf(raw)
     if (dir && name) {
       try {
@@ -237,15 +260,17 @@ export async function locateFile(
     return hits
   }
 
-  // 相对路径的归一也要跟着 root 的平台走（见 platformOf）：
-  // 在 mac 上打开一份 Windows 工作区的日志时，不能把 `\` 改成 `/`。
-  const rel = normalizeRel(raw, platformOf(opts.root))
-  if (!rel) return []
+  // 相对路径的归一跟着每个作用域根的平台走（见 platformOf）：
+  // 项目清单可能同时记着 Windows 和 POSIX 项目，不能只按第一个项目归一，
+  // 否则其它项目会收到错误的分隔符，stat 必然 404。
+  const name = baseNameOf(raw)
   const roots = scopeRoots(opts.root, opts.projects ?? [])
 
-  // 1. 精确相对路径：各作用域直接拼
+  // 1. 精确相对路径：各作用域按自己的平台拼
   for (const root of roots) {
     if (signal?.aborted) return hits
+    const rel = normalizeRel(raw, platformOf(root))
+    if (!rel) continue
     try {
       await io.stat(root, rel, signal)
       add(root, rel, 'exact')
@@ -256,10 +281,14 @@ export async function locateFile(
     if (hits.length > 0 || timedOut()) return hits
   }
 
-  // 2. 按文件名：`find` 只认完整 basename，浅层优先
-  const name = baseNameOf(raw)
+  // 2. 按文件名：`find` 只认完整 basename，浅层优先。
+  // 只扫「当前工作区 + 已记录项目」，**不再递归父目录**：
+  // 工作区常在家目录下，扫父目录等于递归 ~/Downloads、~/Documents、~/Library，
+  // 在 macOS 上会反复触发「想访问下载文件夹中的文件」的权限弹窗，而且很慢。
+  // 父目录仍然参与上面的 exact 阶段（按原相对路径逐级 stat），不影响 .tmp 这类命中。
   if (name) {
-    for (const root of roots) {
+    const findRoots = scopeRoots(opts.root, opts.projects ?? [], 0)
+    for (const root of findRoots) {
       if (signal?.aborted) return hits
       try {
         for (const item of await io.find(root, name, signal)) {
@@ -276,11 +305,13 @@ export async function locateFile(
   if (hits.length > 0) return hits
 
   // 3. 原目录里的相似名：只 list 一个目录，很便宜，也最可能帮到人
-  const dir = dirNameOf(rel)
   const key = similarKey(name)
   if (key) {
     for (const root of roots.slice(0, SIMILAR_SCOPE_LIMIT)) {
       if (signal?.aborted) return hits
+      const platform = platformOf(root)
+      const rel = normalizeRel(raw, platform)
+      const dir = dirNameOf(rel, platform)
       try {
         for (const item of await io.list(root, dir, signal)) {
           if (item.type === 'directory') continue

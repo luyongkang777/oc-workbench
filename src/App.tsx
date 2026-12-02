@@ -6,6 +6,7 @@ import { AppContext, type AppContextValue } from './appContext'
 import AppShell from './components/AppShell'
 import FolderPicker from './components/FolderPicker'
 import { readRemoteBack } from './appConfig'
+import { joinRoot } from './components/locateFile'
 import { parseSubagentMode, type SubagentMode } from './components/subagent'
 import { useAppEffects } from './hooks/useAppEffects'
 import { useConnection } from './hooks/useConnection'
@@ -107,6 +108,12 @@ export default function App() {
     [tabs],
   )
 
+  const persistedFile = tabs.file
+    ? tabs.fileRoot
+      ? joinRoot(tabs.fileRoot, tabs.file)
+      : tabs.file
+    : null
+
   const {
     root,
     projects,
@@ -119,9 +126,9 @@ export default function App() {
   } = useWorkspace({
     rootRef,
     hasDirtyTabs: tabs.hasDirtyTabs,
-    currentUiState: () => ({ file: tabs.file, view }),
+    currentUiState: () => ({ file: persistedFile, view }),
     onProjectSwitched,
-    uiSnapshot: { file: tabs.file, view },
+    uiSnapshot: { file: persistedFile, view },
   })
 
   // 三栏宽度 + 整体缩放（Ctrl/⌘ + 滚轮），都落 localStorage

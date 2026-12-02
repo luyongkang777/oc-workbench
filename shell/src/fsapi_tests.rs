@@ -608,6 +608,21 @@ fn name_and_path_guards() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn protected_child_skips_home_protected_dirs() {
+    let home = PathBuf::from(std::env::var_os("HOME").expect("HOME"));
+    // 家目录的直接子目录：递归扫描不能进去（会弹 TCC 下载/文稿权限）
+    assert!(super::protected_child(&home, "Downloads"));
+    assert!(super::protected_child(&home, "Documents"));
+    assert!(super::protected_child(&home, "Library"));
+    // 更深一层不受影响：用户把 Downloads 设为工作区时还能正常扫
+    assert!(!super::protected_child(&home.join("Downloads"), "Downloads"));
+    // 普通目录 / 非受保护名字照常
+    assert!(!super::protected_child(&home, "Public"));
+    assert!(!super::protected_child(&home, "project"));
+}
+
 #[test]
 fn http_fs_ops_require_post() {
     let dir = temp_dir();

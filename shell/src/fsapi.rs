@@ -58,6 +58,37 @@ const FIND_SKIP: [&str; 7] = [
     ".cache",
 ];
 
+/// macOS 上家目录下这些一级目录受 TCC 保护。**被动递归扫描**（`find` / `@` 补全）
+/// 不能进去，否则每次打开失败去定位都会扫到 `~/Downloads`、`~/Documents`，
+/// 反复弹「想访问下载文件夹中的文件」的权限框。
+///
+/// 只挡「家目录的直接子目录」：用户主动把某个目录设为工作区时，root 本身就是它，
+/// 不会经过这里，仍能正常读写。
+#[cfg(target_os = "macos")]
+fn protected_child(dir: &Path, name: &str) -> bool {
+    const PROTECTED: [&str; 7] = [
+        "Downloads",
+        "Desktop",
+        "Documents",
+        "Library",
+        "Movies",
+        "Music",
+        "Pictures",
+    ];
+    if !PROTECTED.contains(&name) {
+        return false;
+    }
+    let Some(home) = std::env::var_os("HOME") else {
+        return false;
+    };
+    dir == PathBuf::from(home)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn protected_child(_dir: &Path, _name: &str) -> bool {
+    false
+}
+
 #[derive(Debug)]
 struct PathError {
     code: u16,
@@ -422,7 +453,10 @@ fn find_matches(root: &Path, name: &str) -> Result<Vec<String>, PathError> {
                 format!("{rel}\\{entry_name}")
             };
             if is_dir {
-                if FIND_SKIP.contains(&entry_name.as_str()) || depth + 1 > FIND_MAX_DEPTH {
+                if FIND_SKIP.contains(&entry_name.as_str())
+                    || depth + 1 > FIND_MAX_DEPTH
+                    || protected_child(&dir, &entry_name)
+                {
                     continue;
                 }
                 stack.push((item.path(), child_rel, depth + 1));
@@ -503,7 +537,11 @@ fn mention_matches(root: &Path, query: &str) -> Result<Vec<(String, bool)>, Path
                 let depth_of = child_rel.matches('\\').count();
                 matches.push((depth_of, child_rel.clone(), is_dir));
             }
-            if is_dir && !FIND_SKIP.contains(&entry_name.as_str()) && depth + 1 <= FIND_MAX_DEPTH {
+            if is_dir
+                && !FIND_SKIP.contains(&entry_name.as_str())
+                && depth + 1 <= FIND_MAX_DEPTH
+                && !protected_child(&dir, &entry_name)
+            {
                 queue.push_back((item.path(), child_rel, depth + 1));
             }
         }

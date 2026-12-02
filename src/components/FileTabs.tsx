@@ -1,3 +1,5 @@
+import { joinRoot } from './locateFile'
+
 /**
  * 查看区的文件标签栏：同时打开多个文件时排成一行，点一下切过去。
  *
@@ -44,7 +46,7 @@ export default function FileTabs({
         {tabs.map((tab) => {
           const active = tab.key === activeKey
           const dirty = dirtyOf(tab.key)
-          const full = tab.root ? `${tab.root}\\${tab.path}` : tab.path
+          const full = tab.root ? joinRoot(tab.root, tab.path) : tab.path
           return (
             <div
               key={tab.key}

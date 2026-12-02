@@ -5,7 +5,7 @@ import test from 'node:test'
 // Windows 专用断言固定传 'windows'：macOS 上跑同一套测试时不会被平台分支带偏。
 const normalizeRootPathWin = (p) => normalizeRootPath(p, 'windows')
 
-import { normalizeRootPath, splitOpenPath } from '../src/components/localPath.ts'
+import { normalizeRootPath, splitOpenPath, localPathOf } from '../src/components/localPath.ts'
 
 test('相对路径原样保留，root 不变', () => {
   assert.deepEqual(splitOpenPath('F:\\opencode\\workbench', 'src/App.tsx'), {
@@ -80,4 +80,55 @@ test('macOS 路径保持正斜杠（不再转成 \\Users\\lu）', () => {
   assert.equal(normalizeRootPath('/Users/lu/项目/', 'mac'), '/Users/lu/项目')
   assert.equal(normalizeRootPath('/', 'mac'), '/')
   assert.equal(normalizeRootPath('~', 'mac'), '~')
+})
+
+test('POSIX 绝对路径：工作区内转相对路径，工作区外拆出目录当 root（不再拼在工作区下报 404）', () => {
+  // 工作区内的 POSIX 绝对路径 → 转成相对路径
+  assert.deepEqual(
+    splitOpenPath('/Users/lu/项目/opencode工作台', '/Users/lu/项目/opencode工作台/src/App.tsx'),
+    { root: '/Users/lu/项目/opencode工作台', path: 'src/App.tsx' },
+  )
+  // 工作区外的 POSIX 绝对路径（故障复现：/opt/cgw/data/laptop.txt）→ 拆出目录当 root
+  assert.deepEqual(
+    splitOpenPath('/Users/lu/项目/opencode工作台', '/opt/cgw/data/laptop.txt'),
+    { root: '/opt/cgw/data', path: 'laptop.txt' },
+  )
+  // 根目录下的单层文件：root 是 `/`
+  assert.deepEqual(splitOpenPath('/Users/lu/项目/opencode工作台', '/laptop.txt'), {
+    root: '/',
+    path: 'laptop.txt',
+  })
+  // POSIX 工作区下的 `/a/b.txt` 不能被误当成 Git Bash 盘符 `a:/b.txt`
+  assert.deepEqual(splitOpenPath('/Users/lu/项目', '/a/b.txt'), {
+    root: '/a',
+    path: 'b.txt',
+  })
+  // 工作区本身就是 `/`
+  assert.deepEqual(splitOpenPath('/', '/opt/cgw/data/laptop.txt'), {
+    root: '/',
+    path: 'opt/cgw/data/laptop.txt',
+  })
+  // POSIX 根目录或等于工作区根 → 空 path（目录，调用方忽略）
+  assert.equal(splitOpenPath('/Users/lu/项目', '/').path, '')
+  assert.equal(splitOpenPath('/Users/lu/项目', '/Users/lu/项目').path, '')
+  // 盘符根目录下的文件：root 保留 `C:/` 而不是盘符相对路径 `C:`
+  assert.deepEqual(splitOpenPath('F:\\opencode', 'C:\\a.txt'), {
+    root: 'C:/',
+    path: 'a.txt',
+  })
+})
+
+test('绝对路径里的 .. 会被归一，不把 ../ 原样交给本地文件通道', () => {
+  // 会话里的绝对路径经常带 ..（注释里的 C:\Users\..\plan\x.md 就是这种）
+  assert.deepEqual(splitOpenPath('/Users/lu/项目', '/Users/lu/项目/a/../b/c.txt'), {
+    root: '/Users/lu/项目',
+    path: 'b/c.txt',
+  })
+  assert.deepEqual(splitOpenPath('/Users/lu/项目', '/Users/lu/项目/../项目/x.md'), {
+    root: '/Users/lu/项目',
+    path: 'x.md',
+  })
+  // 越过根只到根，不产生负向路径
+  assert.equal(splitOpenPath('/Users/lu/项目', '/Users/lu/项目/../../..').path, '')
+  assert.equal(localPathOf('/Users/lu/项目', '/Users/lu/项目/a/../img/x.png'), 'img/x.png')
 })

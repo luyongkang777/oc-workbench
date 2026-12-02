@@ -9,6 +9,39 @@
  */
 import { currentPlatform, type Platform } from '../api/platform.ts'
 
+/**
+ * 消掉路径里的 `.` / `..`：
+ *   * 绝对路径不越过根（`/a/../..` → `/`，`C:/a/../b` → `C:/b`）；
+ *   * 相对路径保留开头的 `..`，不能悄悄改变「相对哪里」的含义；
+ *   * UNC（`//host/share`）原样返回，交给上层按现有规则处理。
+ *
+ * 会话里的绝对路径经常带 `..`（`C:\Users\..\plan\x.md`）。不归一就整段塞给
+ * 本地文件通道时，服务端会按「路径不允许包含 ..」直接 400，表现为打不开。
+ */
+function collapseDots(path: string): string {
+  if (!path || path.startsWith('//')) return path
+  const drive = /^([a-zA-Z]:)(?=\/)/.exec(path)
+  const rooted = Boolean(drive) || path.startsWith('/')
+  const prefix = drive ? drive[1] : rooted ? '/' : ''
+  const body = path.slice(prefix.length)
+
+  const parts: string[] = []
+  for (const part of body.split('/')) {
+    if (!part || part === '.') continue
+    if (part === '..') {
+      if (parts.length > 0 && parts[parts.length - 1] !== '..') parts.pop()
+      else if (!rooted) parts.push('..')
+      continue
+    }
+    parts.push(part)
+  }
+
+  const joined = parts.join('/')
+  if (!prefix) return joined
+  if (!joined) return prefix === '/' ? '/' : `${prefix}/`
+  return `${prefix}${prefix === '/' ? '' : '/'}${joined}`
+}
+
 export function localPathOf(root: string, src: string | undefined): string | null {
   if (!src) return null
   let raw = src.trim()
@@ -29,20 +62,27 @@ export function localPathOf(root: string, src: string | undefined): string | nul
   if (/^[a-z][a-z0-9+.-]*:/i.test(raw) && !/^[a-zA-Z]:[\\/]/.test(raw)) return null
   if (raw.startsWith('//')) return null
 
-  const norm = (p: string) => p.replace(/\\/g, '/').replace(/\/+$/, '')
+  const norm = (p: string) => {
+    const slashed = p.replace(/\\/g, '/')
+    if (/^\/+$/.test(slashed)) return '/'
+    return slashed.replace(/\/+$/, '')
+  }
   const abs = norm(raw)
   const isAbs = /^[a-zA-Z]:\//.test(abs) || abs.startsWith('/')
 
   if (!isAbs) return abs.replace(/^\.\//, '')
 
-  // /f/opencode/x → f:/opencode/x，方便和工作区根前缀比较
-  let full = abs
-  if (!/^[a-zA-Z]:\//.test(full) && /^\/[a-zA-Z]\//.test(full)) {
-    full = `${full[1]}:/${full.slice(3)}`
-  }
   const base = norm(root)
   if (!base) return null
+  const isWinRoot = /^[a-zA-Z]:(?:\/|$)/.test(base) || base.startsWith('//')
+
+  // /f/opencode/x → f:/opencode/x，只在 Windows 工作区下转换，方便和工作区根前缀比较
+  let full = collapseDots(abs)
+  if (isWinRoot && !/^[a-zA-Z]:\//.test(full) && /^\/[a-zA-Z]\//.test(full)) {
+    full = `${full[1]}:/${full.slice(3)}`
+  }
   if (full.toLowerCase() === base.toLowerCase()) return ''
+  if (base === '/' && full.startsWith('/')) return full.slice(1)
   if (!full.toLowerCase().startsWith(`${base.toLowerCase()}/`)) return null
   return full.slice(base.length + 1)
 }
@@ -50,40 +90,66 @@ export function localPathOf(root: string, src: string | undefined): string | nul
 /**
  * 决定「打开这个文件该用哪个 root」。
  *
- * 会话里的路径经常是绝对路径（`C:\Users\..\plan\x.md`、`/c/Users/../x.md`），
+ * 会话里的路径经常是绝对路径（`C:\Users\..\plan\x.md`、`/c/Users/../x.md`、`/opt/cgw/data/laptop.txt`），
  * 而本地文件通道只接受相对 root 的路径：盘符那一段会被当成非法片段，直接 400
- * 「路径不允许包含盘符」。所以这里先拆开——落在当前工作区内就转成相对路径，
+ * 「路径不允许包含盘符」；POSIX 绝对路径不拆开就会被拼在当前工作区下面直接 404。
+ * 所以这里先拆开——落在当前工作区内就转成相对路径，
  * 落在外面就把 root 换成该文件所在目录（只影响编辑器，不动整个工作区）。
  *
- * 返回的 path 为空表示指向的就是 root 本身（目录），调用方应当忽略。
+ * 返回的 path 为空表示指向的就是目录（root 本身 / 盘符根 / `/`），调用方应当忽略。
  */
 export function splitOpenPath(root: string, path: string): { root: string; path: string } {
-  const norm = (p: string) => p.replace(/\\/g, '/').replace(/\/+$/, '')
-  let full = norm(path)
-  if (!full) return { root, path }
+  const raw = String(path ?? '').trim()
+  if (!raw) return { root, path: '' }
 
-  // Git Bash 风格 /c/Users/x → c:/Users/x
-  if (/^\/[a-zA-Z]\//.test(full)) full = `${full[1]}:${full.slice(2)}`
+  const norm = (p: string) => {
+    const slashed = p.replace(/\\/g, '/')
+    if (/^\/+$/.test(slashed)) return '/'
+    return slashed.replace(/\/+$/, '')
+  }
 
-  // 盘符根（`C:` / `C:/`）是目录，没有可打开的文件
-  if (/^[a-zA-Z]:$/.test(full)) return { root, path: '' }
+  let full = collapseDots(norm(raw))
+  const base = norm(root)
+  const isWinRoot = /^[a-zA-Z]:(?:\/|$)/.test(base) || base.startsWith('//')
 
-  if (!/^[a-zA-Z]:\//.test(full)) {
+  // Git Bash 风格 /c/Users/x → c:/Users/x（只在 Windows 工作区或空 root 的 Windows 环境转换，
+  // 避免把 macOS / Linux 上真实的 `/a/b.txt` 误改写成盘符）
+  if ((isWinRoot || (!base && currentPlatform() === 'windows')) && /^\/[a-zA-Z]\//.test(full)) {
+    full = `${full[1]}:${full.slice(2)}`
+  }
+
+  // 盘符根（`C:` / `C:/`）或 POSIX 根（`/`）是目录，没有可打开的文件
+  if (/^[a-zA-Z]:$/.test(full) || full === '/') return { root, path: '' }
+
+  const isWinAbs = /^[a-zA-Z]:\//.test(full)
+  const isPosixAbs = full.startsWith('/') && !full.startsWith('//')
+  if (!isWinAbs && !isPosixAbs) {
     return { root, path: full.replace(/^\.\//, '') }
   }
 
-  const base = norm(root)
-  const lowerFull = full.toLowerCase()
-  const lowerBase = base.toLowerCase()
-  if (lowerFull === lowerBase) return { root, path: '' }
-  if (lowerBase && lowerFull.startsWith(`${lowerBase}/`)) {
-    return { root, path: full.slice(base.length + 1) }
+  if (base) {
+    const lowerFull = full.toLowerCase()
+    const lowerBase = base.toLowerCase()
+    if (lowerFull === lowerBase) return { root, path: '' }
+    if (base === '/' && isPosixAbs) {
+      return { root, path: full.slice(1) }
+    }
+    if (lowerFull.startsWith(`${lowerBase}/`)) {
+      return { root, path: full.slice(base.length + 1) }
+    }
   }
 
   const cut = full.lastIndexOf('/')
-  // cut <= 1 说明只到盘符根（`C:/`），没有文件名可开
-  if (cut <= 1) return { root, path }
-  return { root: full.slice(0, cut), path: full.slice(cut + 1) }
+  if (isWinAbs) {
+    // cut <= 1 说明只到盘符根（`C:/`），没有文件名可开
+    if (cut <= 1) return { root, path: '' }
+    const dir = full.slice(0, cut)
+    return { root: /^[a-zA-Z]:$/.test(dir) ? `${dir}/` : dir, path: full.slice(cut + 1) }
+  }
+
+  // POSIX 绝对路径：`/a.txt` 的目录是 `/`，`/opt/cgw/data/laptop.txt` 的目录是 `/opt/cgw/data`
+  const dir = cut === 0 ? '/' : full.slice(0, cut)
+  return { root: dir, path: full.slice(cut + 1) }
 }
 
 /**

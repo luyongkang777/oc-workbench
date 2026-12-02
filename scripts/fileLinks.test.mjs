@@ -141,3 +141,63 @@ test('被引号/方括号/圆括号包住的路径，剥掉外层标点', () => 
   const files = splitTextPaths(cmd).filter((c) => c.kind === 'file')
   assert.deepEqual(files.map((c) => c.ref.path), ['F:/a/b.mjs'])
 })
+
+test('POSIX 绝对路径（含中文/空格）能识别，但不误吞斜杠命令或 API 路径', () => {
+  assert.equal(parseFilePath('/opt/cgw/data/laptop.txt')?.path, '/opt/cgw/data/laptop.txt')
+  assert.equal(
+    parseFilePath('/Users/lu/项目/opencode工作台/src/App.tsx')?.path,
+    '/Users/lu/项目/opencode工作台/src/App.tsx',
+  )
+
+  const cn = splitTextPaths('打开 /Users/lu/项目/opencode工作台/src/App.tsx，然后看 /opt/cgw/data/laptop.txt')
+  assert.deepEqual(
+    cn.filter((c) => c.kind === 'file').map((c) => c.ref.path),
+    ['/Users/lu/项目/opencode工作台/src/App.tsx', '/opt/cgw/data/laptop.txt'],
+  )
+
+  const spaced = splitTextPaths('打开 /Users/lu/My Project/readme.md 看看')
+  assert.deepEqual(
+    spaced.filter((c) => c.kind === 'file').map((c) => c.ref.path),
+    ['/Users/lu/My Project/readme.md'],
+  )
+
+  // 正文里的 /help 或 /api/v1 后跟空格 + 文件名，不能把整段当成带空格的绝对路径
+  const apiText = splitTextPaths('GET /api/v1 check a.txt')
+  assert.deepEqual(
+    apiText.filter((c) => c.kind === 'file').map((c) => c.ref.path),
+    ['a.txt'],
+  )
+  const cmdText = splitTextPaths('/help 看看 README.md')
+  assert.deepEqual(
+    cmdText.filter((c) => c.kind === 'file').map((c) => c.ref.path),
+    ['README.md'],
+  )
+})
+
+test('POSIX 路径中段含白名单目录名、或带「键=值」前缀时仍识别完整路径', () => {
+  const paths = (text) =>
+    splitTextPaths(text)
+      .filter((c) => c.kind === 'file')
+      .map((c) => c.ref.path)
+
+  // 路径中段出现 /opt/、/tmp/ 不能被当成「下一条绝对路径」把整条截断
+  assert.deepEqual(paths('看看 /Users/lu/opt/My Project/a.txt 再说'), [
+    '/Users/lu/opt/My Project/a.txt',
+  ])
+  assert.deepEqual(paths('看看 /Volumes/Work/tmp/My Project/a.txt 再说'), [
+    '/Volumes/Work/tmp/My Project/a.txt',
+  ])
+  // 白名单外的根（/data、/workspace）也要支持带空格
+  assert.deepEqual(paths('看看 /data/My Project/a.txt 再说'), ['/data/My Project/a.txt'])
+  assert.deepEqual(paths('看看 /workspace/My Proj/a.txt 再说'), ['/workspace/My Proj/a.txt'])
+
+  // 日志里的 root=/path、path=C:\... 前缀不算路径
+  assert.deepEqual(paths('path=C:\\Program Files\\App\\a.txt 请打开'), [
+    'C:\\Program Files\\App\\a.txt',
+  ])
+  assert.deepEqual(paths('root=/opt/cgw/data/laptop.txt'), ['/opt/cgw/data/laptop.txt'])
+  assert.deepEqual(paths('路径=/Users/lu/My Project/a.ts，另一个=C:/x/y.md'), [
+    '/Users/lu/My Project/a.ts',
+    'C:/x/y.md',
+  ])
+})

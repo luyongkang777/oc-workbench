@@ -62,8 +62,10 @@ export function useFileTabs(options: {
         return
       }
 
+      const sameRoot =
+        target.root === rootRef.current ||
+        (Boolean(normPath(target.root)) && normPath(target.root) === normPath(rootRef.current))
       const open = (finalPath: string) => {
-        const sameRoot = normPath(target.root) === normPath(rootRef.current)
         const tabRoot = sameRoot ? null : target.root
         const key = fileTabKey(tabRoot, finalPath)
         const jumpLine = typeof line === 'number' && Number.isFinite(line) ? line : null
@@ -103,8 +105,10 @@ export function useFileTabs(options: {
         onOpened()
       }
 
-      // 裸文件名（不带目录）先定位，别拿它去工作区根上硬拼一个不存在的路径
-      if (!/[\\/]/.test(target.path)) {
+      // 裸文件名（不带目录）先定位，别拿它去工作区根上硬拼一个不存在的路径。
+      // 只对原始入参就不带路径分隔符的裸名做 find：外部绝对路径拆完后 target.path
+      // 也是单个文件名，但它指明了目录，不能拿它的目录去递归扫（root='/' 时甚至会扫全盘）。
+      if (sameRoot && !/[\\/]/.test(relPath.trim())) {
         void resolveBareName(target.root, target.path).then((hit) => {
           if (!hit) {
             notify(`找不到文件：${target.path}`)
@@ -130,25 +134,41 @@ export function useFileTabs(options: {
   )
 
   /** 换一组打开的文件（切项目 / 启动恢复）：传 null 清空，传路径开成唯一标签。 */
-  const resetTabs = useCallback((path: string | null) => {
-    // 换一套文件时旧标签的未保存标记必须清掉，否则新标签会被误判成脏的
-    const emptyDirty = new Set<string>()
-    dirtyTabsRef.current = emptyDirty
-    setDirtyTabs(emptyDirty)
-    if (!path) {
-      fileTabsRef.current = []
-      activeFileRef.current = null
-      setFileTabs([])
-      setActiveFile(null)
-      return
-    }
-    const key = fileTabKey(null, path)
-    const next = [{ key, path, root: null, seq: 1, line: null, editSeq: 0 }]
-    // ref 要同步写：同一 tick 里 hasDirtyTabs / closeTab / openFile 读的都是 ref。
-    fileTabsRef.current = next
-    setFileTabs(next)
-    setActiveFile(key)
-  }, [])
+  const resetTabs = useCallback(
+    (path: string | null) => {
+      // 换一套文件时旧标签的未保存标记必须清掉，否则新标签会被误判成脏的
+      const emptyDirty = new Set<string>()
+      dirtyTabsRef.current = emptyDirty
+      setDirtyTabs(emptyDirty)
+      if (!path) {
+        fileTabsRef.current = []
+        activeFileRef.current = null
+        setFileTabs([])
+        setActiveFile(null)
+        return
+      }
+      const target = splitOpenPath(rootRef.current, path)
+      if (!target.path) {
+        fileTabsRef.current = []
+        activeFileRef.current = null
+        setFileTabs([])
+        setActiveFile(null)
+        return
+      }
+      const sameRoot =
+        target.root === rootRef.current ||
+        (Boolean(normPath(target.root)) && normPath(target.root) === normPath(rootRef.current))
+      const tabRoot = sameRoot ? null : target.root
+      const key = fileTabKey(tabRoot, target.path)
+      const next = [{ key, path: target.path, root: tabRoot, seq: 1, line: null, editSeq: 0 }]
+      // ref 要同步写：同一 tick 里 hasDirtyTabs / closeTab / openFile 读的都是 ref。
+      fileTabsRef.current = next
+      activeFileRef.current = key
+      setFileTabs(next)
+      setActiveFile(key)
+    },
+    [rootRef, normPath],
+  )
 
   /** 把某个标签重新开进当前工作区（点「外部文件」标记时，applyRoot 会清空标签，这里补回来）。 */
   const reopenTab = useCallback((tab: FileTab) => {
