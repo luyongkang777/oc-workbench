@@ -89,6 +89,8 @@ mod workbuddy_http;
 mod workbuddy_store;
 mod workbuddy_util;
 mod static_files;
+#[cfg(target_os = "macos")]
+mod macos_menu;
 
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -102,6 +104,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use tao::dpi::{LogicalSize, PhysicalPosition as TaoPosition, PhysicalSize as TaoSize};
 use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoop};
+#[cfg(target_os = "macos")]
+use tao::window::Fullscreen;
 use tao::window::{Window, WindowBuilder};
 #[cfg(windows)]
 use tao::platform::windows::WindowExtWindows;
@@ -296,47 +300,6 @@ fn resolve_url(token: &str) -> Result<String, String> {
     start_local(token)
 }
 
-/// macOS 的编辑快捷键（⌘C/⌘V/⌘X/⌘A/⌘Z、⌘Q）不是 WebView 自己处理的，而是
-/// NSMenu 上的 key equivalent：NSApplication 先交给菜单栏，菜单项再把 action 发给
-/// first responder。没有主菜单，这条链断在第一步——输入框里按 ⌘V 毫无反应，
-/// 纯文字也一样（不只是截图）。tao 0.37 把菜单拆到了 muda，这里装一份最小菜单。
-///
-/// 菜单必须活到进程结束：muda 的 Drop 会把主菜单从 NSApp 上摘掉，所以 leak 掉。
-#[cfg(target_os = "macos")]
-fn install_macos_menu() {
-    use muda::{Menu, PredefinedMenuItem, Submenu};
-
-    let app_menu = Submenu::new(APP_TITLE, true);
-    let _ = app_menu.append_items(&[
-        &PredefinedMenuItem::about(Some("关于 OpenCode 工作台"), None),
-        &PredefinedMenuItem::separator(),
-        &PredefinedMenuItem::services(None),
-        &PredefinedMenuItem::separator(),
-        &PredefinedMenuItem::hide(Some("隐藏")),
-        &PredefinedMenuItem::hide_others(Some("隐藏其他")),
-        &PredefinedMenuItem::show_all(Some("全部显示")),
-        &PredefinedMenuItem::separator(),
-        &PredefinedMenuItem::quit(Some("退出")),
-    ]);
-
-    let edit_menu = Submenu::new("编辑", true);
-    let _ = edit_menu.append_items(&[
-        &PredefinedMenuItem::undo(Some("撤销")),
-        &PredefinedMenuItem::redo(Some("重做")),
-        &PredefinedMenuItem::separator(),
-        &PredefinedMenuItem::cut(Some("剪切")),
-        &PredefinedMenuItem::copy(Some("复制")),
-        &PredefinedMenuItem::paste(Some("粘贴")),
-        &PredefinedMenuItem::delete(Some("删除")),
-        &PredefinedMenuItem::select_all(Some("全选")),
-    ]);
-
-    let menu = Menu::new();
-    let _ = menu.append_items(&[&app_menu, &edit_menu]);
-    menu.init_for_nsapp();
-    std::mem::forget(menu);
-}
-
 fn run() -> Result<(), String> {
     let event_loop = EventLoop::new();
 
@@ -375,10 +338,15 @@ fn run() -> Result<(), String> {
     let window = window_builder
         .build(&event_loop)
         .map_err(|e| format!("创建窗口失败：{e}"))?;
-    // macOS：Cmd+C/V/X/A/Q 全是 NSMenu 的 key equivalent，无边框窗口不装菜单
-    // 就一个都不生效——实测连纯文字都粘不进输入框（不是图片格式问题）。
+    // macOS：Cmd+C/V/X/A/Q、Cmd+M/W/O/R、Ctrl+Cmd+F/M 全走 NSMenu key equivalent；
+    // 自定义窗口项（最小化/最大化/全屏/关闭等）经 MenuEvent 唤醒主事件循环后调 tao API。
     #[cfg(target_os = "macos")]
-    install_macos_menu();
+    {
+        let menu_proxy = event_loop.create_proxy();
+        macos_menu::install(APP_TITLE, move || {
+            let _ = menu_proxy.send_event(());
+        });
+    }
     // 跨版本单实例守护：老版本自己没有互斥体检查，只能由已经在跑的这一份盯着。
     // 一旦出现第二个工作台窗口，就把它请走并把本窗口拉到前台——
     // 用户看到的效果是「双击老图标，还是原来那个窗口」。
@@ -439,6 +407,11 @@ fn run() -> Result<(), String> {
         .and_then(|origin| local_origin.strip_prefix(&origin).map(str::to_string))
         .unwrap_or_default();
     let ipc_local_origin = local_origin.clone();
+    // 主事件循环里的菜单动作也要做同样的「本机页面」判断：远程「另一台电脑」的
+    // 页面同样跑在本机 webview 里，但它不能让本机弹文件夹对话框（选出来的本机
+    // 路径在远端不存在，会把对方的工作区切坏）。
+    #[cfg(target_os = "macos")]
+    let (menu_local_origin, menu_local_marker) = (ipc_local_origin.clone(), ipc_local_marker.clone());
     // 允许发 IPC 的页面来源。启动地址只是本地隧道入口（127.0.0.1:17800），
     // 页面随后会被 302 到公网网关（http://<公网IP>:7800/u/<id>/）。
     // 只认启动时那一个 origin 的话，窗口按钮、令牌握手、项目清单这些 IPC
@@ -628,6 +601,8 @@ fn run() -> Result<(), String> {
 
     // 上一次报给页面的最大化状态：只有变化时才 evaluate，避免 resize 期间刷屏。
     let mut last_maximized = false;
+    // 退出清理只做一次：CloseRequested / WinCmd::Close / ⌘W 与 ⌘Q（LoopDestroyed）都可能进来。
+    let mut cleaned_up = false;
     // Gemini 登录窗口：点「登录」时由事件循环创建，读 Cookie 时由主线程执行。
     let gemini_login: Rc<RefCell<Option<(Window, Rc<wry::WebView>)>>> =
         Rc::new(RefCell::new(None));
@@ -655,12 +630,51 @@ fn run() -> Result<(), String> {
                     return;
                 }
                 // 关窗前把用户拖出来的尺寸写回设置，下次启动沿用。
-                remember_window_size(&window, initial_logical, auto_logical);
-                // 隧道子进程必须一起清掉：留着它会让服务器端口继续被占，
-                // 下次启动的 ssh -R 必然失败（ExitOnForwardFailure），表现为一直离线。
-                tunnel::stop();
+                if !cleaned_up {
+                    cleaned_up = true;
+                    remember_window_size(&window, initial_logical, auto_logical);
+                    // 隧道子进程必须一起清掉：留着它会让服务器端口继续被占，
+                    // 下次启动的 ssh -R 必然失败（ExitOnForwardFailure），表现为一直离线。
+                    tunnel::stop();
+                }
                 *control_flow = ControlFlow::Exit;
                 return;
+            }
+            // macOS：最小化（⌘M）或隐藏（⌘H）后点 Dock 图标重新拉出窗口。
+            // tao 的 applicationShouldHandleReopen 在无可见窗口时返回 NO，
+            // 系统不会自动 deminiaturize，必须在这里显式还原并前置。
+            #[cfg(target_os = "macos")]
+            Event::Reopen { .. } => {
+                // 登录窗口开着时，它才是用户正在用的那一个：被最小化/隐藏就把它
+                // 拉回来；已经可见就交给系统默认行为，别让主窗口跳出来抢焦点。
+                let login_restored = match gemini_login.borrow().as_ref() {
+                    Some((login, _)) if login.is_minimized() || !login.is_visible() => {
+                        if login.is_minimized() {
+                            login.set_minimized(false);
+                        }
+                        login.set_visible(true);
+                        login.set_focus();
+                        true
+                    }
+                    _ => false,
+                };
+                // 没有登录窗口（或它已经可见）才处理主窗口。
+                if !login_restored {
+                    if window.is_minimized() {
+                        window.set_minimized(false);
+                    }
+                    window.set_visible(true);
+                    window.set_focus();
+                }
+            }
+            // macOS 上按 ⌘Q 或从 Dock 退出会直接走 NSApp.terminate:，不经过 CloseRequested，
+            // 由 LoopDestroyed 兜底保存窗口尺寸并停掉 SSH 隧道。
+            Event::LoopDestroyed => {
+                if !cleaned_up {
+                    cleaned_up = true;
+                    remember_window_size(&window, initial_logical, auto_logical);
+                    tunnel::stop();
+                }
             }
             Event::WindowEvent {
                 window_id,
@@ -688,9 +702,87 @@ fn run() -> Result<(), String> {
                 // 非 Windows：有人在本机又启动了一次，把已有窗口拉到前台。
                 #[cfg(not(windows))]
                 if single::take_activate() {
+                    if window.is_minimized() {
+                        window.set_minimized(false);
+                    }
                     window.set_visible(true);
                     window.set_focus();
                     append_log("[single] 收到激活请求，窗口已前置\n");
+                }
+                // macOS 主菜单栏与系统快捷键（⌘M/⌃⌘M/⌃⌘F/⌘W/⌘O/⌘R）。
+                #[cfg(target_os = "macos")]
+                for action in macos_menu::take_actions() {
+                    let login_focused = gemini_login
+                        .borrow()
+                        .as_ref()
+                        .map(|(login, _)| login.is_focused())
+                        .unwrap_or(false);
+                    match action {
+                        macos_menu::MacMenuAction::OpenFolder => {
+                            // 远程「另一台电脑」的页面（/u/<别的 id>/）不能触发
+                            // 本机文件夹对话框：否则选中的本机路径会被当成对方
+                            // 的工作区根目录。判断口径和 ipc_handler 保持一致。
+                            if !is_local_page(&webview, &menu_local_origin, &menu_local_marker) {
+                                append_log("[menu] 远程页面忽略「打开文件夹」\n");
+                                continue;
+                            }
+                            if window.is_minimized() {
+                                window.set_minimized(false);
+                            }
+                            window.set_visible(true);
+                            window.set_focus();
+                            pending.borrow_mut().push("oc:pick-folder".to_string());
+                        }
+                        macos_menu::MacMenuAction::CloseWindow => {
+                            if login_focused {
+                                *gemini_login.borrow_mut() = None;
+                                continue;
+                            }
+                            if !cleaned_up {
+                                cleaned_up = true;
+                                remember_window_size(&window, initial_logical, auto_logical);
+                                tunnel::stop();
+                            }
+                            *control_flow = ControlFlow::Exit;
+                            return;
+                        }
+                        macos_menu::MacMenuAction::Reload => {
+                            if login_focused {
+                                if let Some((_, login_webview)) = gemini_login.borrow().as_ref() {
+                                    let _ = login_webview.reload();
+                                }
+                            } else {
+                                let _ = webview.reload();
+                            }
+                        }
+                        macos_menu::MacMenuAction::ToggleFullscreen => {
+                            if login_focused {
+                                if let Some((login, _)) = gemini_login.borrow().as_ref() {
+                                    toggle_fullscreen(login);
+                                }
+                            } else {
+                                toggle_fullscreen(&window);
+                            }
+                        }
+                        macos_menu::MacMenuAction::Minimize => {
+                            if login_focused {
+                                if let Some((login, _)) = gemini_login.borrow().as_ref() {
+                                    login.set_minimized(true);
+                                }
+                            } else {
+                                window.set_minimized(true);
+                            }
+                        }
+                        macos_menu::MacMenuAction::ToggleMaximize => {
+                            if login_focused {
+                                if let Some((login, _)) = gemini_login.borrow().as_ref() {
+                                    toggle_maximize(login);
+                                }
+                            } else {
+                                toggle_maximize(&window);
+                            }
+                        }
+                    }
                 }
                 // Gemini 登录窗口：HTTP 接口只置标志，真正建窗口必须回主循环。
                 if gemini_web::take_open_request() && gemini_login.borrow().is_none() {
@@ -709,15 +801,18 @@ fn run() -> Result<(), String> {
                 for cmd in win_queue.borrow_mut().drain(..) {
                     match cmd {
                         WinCmd::Minimize => window.set_minimized(true),
-                        WinCmd::ToggleMaximize => window.set_maximized(!window.is_maximized()),
+                        WinCmd::ToggleMaximize => toggle_maximize(&window),
                         WinCmd::Drag => {
                             if let Err(err) = window.drag_window() {
                                 append_log(&format!("[ipc] 拖动窗口失败：{err}\n"));
                             }
                         }
                         WinCmd::Close => {
-                            remember_window_size(&window, initial_logical, auto_logical);
-                            tunnel::stop();
+                            if !cleaned_up {
+                                cleaned_up = true;
+                                remember_window_size(&window, initial_logical, auto_logical);
+                                tunnel::stop();
+                            }
                             *control_flow = ControlFlow::Exit;
                             return;
                         }
@@ -1115,6 +1210,47 @@ fn origin_allowed(list: &Arc<Mutex<Vec<String>>>, uri: &str) -> bool {
     list.lock()
         .map(|items| origin_listed(&items, uri))
         .unwrap_or(false)
+}
+
+/// 当前页面是否是本机实例自己的页面。
+///
+/// 与 `ipc_handler` 里 `native_page` 的判断保持一致：远程「另一台电脑」的页面
+/// 也运行在本机 webview 里，但它不能触发本机文件夹对话框、不能改本机 root。
+#[cfg(target_os = "macos")]
+fn is_local_page(webview: &wry::WebView, local_origin: &str, marker: &str) -> bool {
+    match webview.url() {
+        Ok(uri) => {
+            uri.is_empty()
+                || uri.starts_with(local_origin)
+                || (!marker.is_empty() && uri.contains(marker))
+        }
+        Err(err) => {
+            // 读不到就按「不是本机页面」处理：宁可不弹对话框，也不要把本机路径
+            // 塞给无法确认来源的页面。
+            append_log(&format!("[menu] 读取当前页面地址失败：{err}\n"));
+            false
+        }
+    }
+}
+
+/// 最大化 / 还原切换：全屏状态下先退出全屏，避免 macOS 下 tao 的 maximized 状态失步。
+fn toggle_maximize(window: &Window) {
+    if window.fullscreen().is_some() {
+        window.set_fullscreen(None);
+    } else {
+        window.set_maximized(!window.is_maximized());
+    }
+}
+
+/// 切换无边框全屏（macOS 上 tao 会临时补 Titled|Resizable 再调 toggleFullScreen，退出时还原）。
+#[cfg(target_os = "macos")]
+fn toggle_fullscreen(window: &Window) {
+    let next = if window.fullscreen().is_some() {
+        None
+    } else {
+        Some(Fullscreen::Borderless(None))
+    };
+    window.set_fullscreen(next);
 }
 
 /// 最大化状态变化时告诉页面，前端据此在「最大化」和「还原」图标之间切换。
