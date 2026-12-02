@@ -176,6 +176,25 @@ test('TTFT 只统计有内容段时间戳的 step，纯工具步骤不拉低平�
   assert.equal(stats.ttftMs, 100)
 })
 
+test('纯工具步也能算首 token 和输出速度', () => {
+  const messages = [
+    assistant(
+      'a1',
+      [{ type: 'tool', name: 'read_file', state: { status: 'completed' } }],
+      { input: 100, output: 1, reasoning: 0 },
+      { created: 1000, firstToken: 2000, streamed: 2100, completed: 2200 },
+    ),
+    user(500),
+  ]
+  const stats = computeSessionStats(messages, 3000)
+  // TTFT 1000ms + 生成 100ms
+  assert.equal(stats.turnMs, 1100)
+  assert.equal(stats.ttftMs, 1000)
+  assert.equal(stats.turnOutput, 1)
+  // 纯工具步按整个模型请求时间算：1 token / 1.1s ≈ 0.91 tok/s
+  assert.ok(stats.tps !== null && Math.abs(stats.tps - 1 / 1.1) < 0.01, `tps=${stats.tps}`)
+})
+
 test('总 token 把输入、输出、缓存读写都算进去', () => {
   const stats = computeSessionStats(
     [
@@ -358,6 +377,10 @@ test('formatRate 小数值保留一位，大数值取整', () => {
   assert.equal(formatRate(0), '')
   assert.equal(formatRate(12.34), '12.3 tok/s')
   assert.equal(formatRate(218.4), '218 tok/s')
+  // 工具密集轮次的平均速度可能小于 1，保留两位，不能显示成 0
+  assert.equal(formatRate(0.5), '0.5 tok/s')
+  assert.equal(formatRate(0.0417), '0.04 tok/s')
+  assert.equal(formatRate(0.001), '<0.01 tok/s')
 })
 
 test('formatTokenTotal 保留一位小数，38.3k 不被压成 38k', () => {

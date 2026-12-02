@@ -17,6 +17,16 @@ pub fn estimate_tokens(text: &str) -> usize {
 }
 
 pub fn sse_body(model: &str, prompt: &str, text: &str) -> String {
+    sse_body_with_usage(model, prompt, text, None)
+}
+
+/// 同 [`sse_body`]，但最后一块用上游给的真实 usage（含缓存/思考明细）。
+pub fn sse_body_with_usage(
+    model: &str,
+    prompt: &str,
+    text: &str,
+    final_usage: Option<Value>,
+) -> String {
     let id = format!("chatcmpl-{}", crate::workbuddy::hex(12));
     let created = now_secs();
     let mut out = String::new();
@@ -51,7 +61,7 @@ pub fn sse_body(model: &str, prompt: &str, text: &str) -> String {
             "created": created,
             "model": model,
             "choices": [{ "index": 0, "delta": {}, "finish_reason": "stop" }],
-            "usage": usage(prompt, text)
+            "usage": final_usage.unwrap_or_else(|| usage(prompt, text))
         }),
     );
     out.push_str("data: [DONE]\n\n");
@@ -60,6 +70,17 @@ pub fn sse_body(model: &str, prompt: &str, text: &str) -> String {
 
 /// 带工具调用的 SSE：正文（可选）发完后，一次性发完整 tool_calls。
 pub fn sse_tool_body(model: &str, prompt: &str, content: &str, calls: &[Value]) -> String {
+    sse_tool_body_with_usage(model, prompt, content, calls, None)
+}
+
+/// 同 [`sse_tool_body`]，但最后一块用上游给的真实 usage。
+pub fn sse_tool_body_with_usage(
+    model: &str,
+    prompt: &str,
+    content: &str,
+    calls: &[Value],
+    final_usage: Option<Value>,
+) -> String {
     let id = format!("chatcmpl-{}", crate::workbuddy::hex(12));
     let created = now_secs();
     let mut out = String::new();
@@ -115,7 +136,7 @@ pub fn sse_tool_body(model: &str, prompt: &str, content: &str, calls: &[Value]) 
             "created": created,
             "model": model,
             "choices": [{ "index": 0, "delta": {}, "finish_reason": "tool_calls" }],
-            "usage": usage(prompt, content)
+            "usage": final_usage.unwrap_or_else(|| usage(prompt, content))
         }),
     );
     out.push_str("data: [DONE]\n\n");

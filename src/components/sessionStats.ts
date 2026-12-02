@@ -301,16 +301,21 @@ export function computeSessionStats(messages: ChatMessage[], now = Date.now()): 
     const started = message.time?.created
     const completed = message.time?.completed
     const streamed = message.time?.streamed
+    const firstToken = message.time?.firstToken
     if (typeof completed !== 'number') running = true
 
     // 工具用时与首段落地时间都来自缓存：这两项只依赖消息自身，与全局无关。
     toolMs += facts.toolMs
-    const firstAt = facts.firstAt
+    // text part 没有 time 时用上游给的 firstToken；纯工具步没有 text，
+    // 也能靠 firstToken 算出首 token 延迟与工具调用的生成速率。
+    const firstAt = facts.firstAt ?? firstToken
 
     // TTFT 只统计「开口前没调工具」的步骤：先调工具再说话，那段等待是工具
-    // 时间，算进首 token 延迟会把 TTFT 抬成几十秒
+    // 时间，算进首 token 延迟会把 TTFT 抬成几十秒。
+    // 例外：工具步如果有第一个 token 的时间（firstToken），它仍然是模型延迟，
+    // 可以统计；否则保留原来的排除规则。
     if (
-      !facts.leadingTool &&
+      (!facts.leadingTool || typeof firstToken === 'number') &&
       typeof started === 'number' &&
       firstAt !== undefined &&
       firstAt >= started
@@ -325,9 +330,11 @@ export function computeSessionStats(messages: ChatMessage[], now = Date.now()): 
     // 用 streamed 而不是 completed：completed 是这一步彻底结束，后面还挂着
     // 工具执行；拿它当终点会把「等工具」算成模型在写，速度被摊成个位数。
     // 起点优先用首个内容段的 created（reasoning 有），text part 没有时间，
-    // 退回消息 created —— 会多算一点首 token 延迟，但比多算整段工具时间准得多。
-    // 纯工具步（没有任何文字）不参与计速：分子里也没有它的输出。
-    if (facts.hasContent) {
+    // 退回 firstToken / 消息 created。
+    // 纯工具步也算：工具调用本身也是模型输出（tokens.output 通常 ≥1），
+    // 之前只看 hasContent 会让 Gemini 这种工具密集的轮次速度永远显示「—」。
+    const produced = piece + think
+    if (facts.hasContent || produced > 0) {
       const end = typeof streamed === 'number' ? streamed : typeof completed === 'number' ? completed : now
       const begin = firstAt ?? started
       if (typeof begin === 'number' && end > begin) {
@@ -347,9 +354,10 @@ export function computeSessionStats(messages: ChatMessage[], now = Date.now()): 
         genMs += gen
         if (inTurn) {
           turnGenMs += gen
-          // 倒序列表：第一次遇到的就是最新的那一步，取它的速率
-          if (lastRate === null && gen > 0) {
-            lastRate = { produced: piece + think, genMs: gen }
+          // 有正文的步用「正文生成时间」算写作速度；纯工具步不在这里取，
+          // 否则 firstToken→streamed 只有 1ms，会显示成 1000 tok/s 的假高值。
+          if (facts.hasContent && lastRate === null && gen > 0) {
+            lastRate = { produced, genMs: gen }
           }
         }
       }
@@ -360,10 +368,18 @@ export function computeSessionStats(messages: ChatMessage[], now = Date.now()): 
   const cacheBase = input + cacheRead + cacheWrite
   const cacheHit = cacheBase > 0 ? Math.min(100, (cacheRead / cacheBase) * 100) : null
   const ttftMs = ttftCount > 0 ? ttftSum / ttftCount : null
-  // 速度取最近一个带文字步骤的速率（对应 opencode 状态栏的口径），
-  // 不是整轮平均：一轮里工具和空转占大头，平均下来数字会低一个量级。
+  // 速度：有正文步就取最近一个正文步的写作速率；整轮都是工具步时，
+  // 用「本轮输出 / 本轮模型用时」做兜底，避免 Gemini 这类工具密集轮次显示「—」。
   // 分子含 reasoning：推理模型一步里思考 token 往往比正文多一个数量级。
-  const tps = lastRate && lastRate.genMs > 0 ? lastRate.produced / (lastRate.genMs / 1000) : null
+  const turnMs = turnGenMs + turnTtft
+  const fallbackTps =
+    turnOutput + turnReasoning > 0 && turnMs > 0
+      ? (turnOutput + turnReasoning) / (turnMs / 1000)
+      : null
+  const tps =
+    lastRate && lastRate.genMs > 0
+      ? lastRate.produced / (lastRate.genMs / 1000)
+      : fallbackTps
 
   return {
     turns,
@@ -383,7 +399,7 @@ export function computeSessionStats(messages: ChatMessage[], now = Date.now()): 
     turnSteps,
     turnOutput,
     turnReasoning,
-    turnMs: turnGenMs + turnTtft,
+    turnMs,
     running,
     known: total > 0 || steps > 0,
   }
@@ -392,6 +408,10 @@ export function computeSessionStats(messages: ChatMessage[], now = Date.now()): 
 /** 速度：整数，不带小数。400 以上也照写，不换算成 k。 */
 export function formatRate(tps: number | null): string {
   if (tps === null || !Number.isFinite(tps) || tps <= 0) return ''
+  if (tps < 1) {
+    const value = Math.round(tps * 100) / 100
+    return value > 0 ? `${value} tok/s` : '<0.01 tok/s'
+  }
   const n = tps >= 100 ? Math.round(tps) : Math.round(tps * 10) / 10
   return `${n} tok/s`
 }

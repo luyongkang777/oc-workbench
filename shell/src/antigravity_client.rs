@@ -228,21 +228,42 @@ fn parse_stream(response: ureq::Response) -> Result<ParseState, String> {
 }
 
 /// 把 Gemini usage 换成 OpenAI usage；拿不到就用估算。
+///
+/// Gemini 的 `promptTokenCount` 是**总提示词**，`cachedContentTokenCount` 是其中命中
+/// 隐式缓存的部分；OpenAI 侧用 `prompt_tokens_details.cached_tokens` 表达。
+/// `candidatesTokenCount` 是正文输出，`thoughtsTokenCount` 是思考（单独放 details）。
 pub fn usage(state: &ParseState, prompt: &str) -> Value {
     if let Some(usage) = state.usage.as_ref() {
         let input = usage
             .get("promptTokenCount")
             .and_then(Value::as_u64)
             .unwrap_or(0);
+        let cached = usage
+            .get("cachedContentTokenCount")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
         let output = usage
             .get("candidatesTokenCount")
             .and_then(Value::as_u64)
             .unwrap_or(0);
-        if input + output > 0 {
+        let reasoning = usage
+            .get("thoughtsTokenCount")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        let total = usage
+            .get("totalTokenCount")
+            .and_then(Value::as_u64)
+            .unwrap_or(input + output + reasoning);
+        if input + output + reasoning > 0 {
             return json!({
                 "prompt_tokens": input,
                 "completion_tokens": output,
-                "total_tokens": input + output
+                "total_tokens": total,
+                "prompt_tokens_details": { "cached_tokens": cached },
+                "completion_tokens_details": { "reasoning_tokens": reasoning },
+                // 兼容部分 OpenAI 兼容层/统计工具使用的别名
+                "cache_read_input_tokens": cached,
+                "cache_creation_input_tokens": 0
             });
         }
     }
@@ -257,6 +278,24 @@ mod tests {
     fn extracts_openai_style_error() {
         let text = r#"{"error":{"message":"Resource exhausted"}}"#;
         assert_eq!(extract_error(text), "Resource exhausted");
+    }
+
+    #[test]
+    fn maps_cached_and_reasoning_usage() {
+        let mut state = ParseState::default();
+        state.usage = Some(json!({
+            "promptTokenCount": 4041,
+            "candidatesTokenCount": 2,
+            "totalTokenCount": 4084,
+            "cachedContentTokenCount": 1984,
+            "thoughtsTokenCount": 41
+        }));
+        let usage = usage(&state, "hi");
+        assert_eq!(usage["prompt_tokens"], 4041);
+        assert_eq!(usage["prompt_tokens_details"]["cached_tokens"], 1984);
+        assert_eq!(usage["completion_tokens"], 2);
+        assert_eq!(usage["completion_tokens_details"]["reasoning_tokens"], 41);
+        assert_eq!(usage["cache_read_input_tokens"], 1984);
     }
 
     #[test]

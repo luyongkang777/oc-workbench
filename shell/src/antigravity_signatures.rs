@@ -58,6 +58,18 @@ pub fn remember_state(calls: &[Value], signatures: &HashMap<String, String>) {
     }
 }
 
+/// 缓存里有没有这个工具名的任何签名（诊断 id 对不上时用）。
+pub fn has_name(name: &str) -> bool {
+    let Ok(guard) = STORE.lock() else {
+        return false;
+    };
+    let Some(map) = guard.as_ref() else {
+        return false;
+    };
+    let prefix = format!("{name}:");
+    map.keys().any(|key| key.starts_with(&prefix))
+}
+
 pub fn clear() {
     if let Ok(mut guard) = STORE.lock() {
         *guard = None;
@@ -70,14 +82,15 @@ mod tests {
 
     #[test]
     fn remembers_by_id_and_name_args() {
-        clear();
-        remember("call_1", "read_file", "{\"path\":\"a\"}", "sig-1");
-        assert_eq!(get("call_1", "", "").as_deref(), Some("sig-1"));
+        remember("sig-remember-call", "read_file", "{\"path\":\"sig-remember\"}", "sig-remember");
         assert_eq!(
-            get("other", "read_file", "{\"path\":\"a\"}").as_deref(),
-            Some("sig-1")
+            get("sig-remember-call", "", "").as_deref(),
+            Some("sig-remember")
         );
-        assert!(get("missing", "missing", "{}").is_none());
-        clear();
+        assert_eq!(
+            get("other", "read_file", "{\"path\":\"sig-remember\"}").as_deref(),
+            Some("sig-remember")
+        );
+        assert!(get("missing-unique", "missing", "{}").is_none());
     }
 }

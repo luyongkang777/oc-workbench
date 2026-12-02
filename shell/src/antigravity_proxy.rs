@@ -14,7 +14,7 @@ use crate::antigravity_auth;
 use crate::antigravity_convert;
 use crate::antigravity_models;
 use crate::body::{read_body_with_timeout, BodyRead, MAX_BODY};
-use crate::openai_sse::{sse_body, sse_tool_body};
+use crate::openai_sse::{sse_body_with_usage, sse_tool_body_with_usage};
 
 pub fn handle(request: Request, path: &str, _url: &str) {
     if !authorized(&request) {
@@ -116,19 +116,25 @@ fn chat_endpoint(request: Request) {
     };
     // 记住本轮 functionCall 的 thoughtSignature，下一轮带回给上游。
     crate::antigravity_signatures::remember_state(&state.calls, &state.signatures);
+    crate::append_log(&format!(
+        "[antigravity] 响应 calls={} sigs={}\n",
+        state.calls.len(),
+        state.signatures.len()
+    ));
     let stream = payload
         .get("stream")
         .and_then(Value::as_bool)
         .unwrap_or(false);
     let prompt = serde_json::to_string(&messages).unwrap_or_default();
+    let real_usage = crate::antigravity_client::usage(&state, &prompt);
     let content = state.text.clone();
     let calls = state.calls.clone();
 
     if stream {
         let body = if calls.is_empty() {
-            sse_body(&model, &prompt, &content)
+            sse_body_with_usage(&model, &prompt, &content, Some(real_usage))
         } else {
-            sse_tool_body(&model, &prompt, &content, &calls)
+            sse_tool_body_with_usage(&model, &prompt, &content, &calls, Some(real_usage))
         };
         let mut response = tiny_http::Response::from_data(body.into_bytes());
         for (name, value) in [
@@ -164,7 +170,7 @@ fn chat_endpoint(request: Request) {
         "created": crate::openai_sse::now_secs(),
         "model": model,
         "choices": [{ "index": 0, "message": message, "finish_reason": finish }],
-        "usage": crate::antigravity_client::usage(&state, &prompt)
+        "usage": real_usage
     });
     let _ = crate::server::respond_json(request, 200, body.to_string());
 }

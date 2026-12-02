@@ -88,6 +88,48 @@
   `functionCall` part 上补回 `thoughtSignature`。
 - 验证：真机两轮工具调用（第一轮拿签名 → 第二轮带 tool result 再发）成功，不再 400。
 
+### 5. tok/s 与缓存命中为空
+
+- 现象：Gemini/Antigravity 的会话统计显示「速度 —」「首 token —」「缓存读 0」。
+- 根因一：Antigravity 的 `usageMetadata` 里有 `cachedContentTokenCount`，转发层没映射，
+  opencode 只能记成 0。
+- 根因二：Gemini 工具密集轮次几乎都是纯工具步，旧统计逻辑只对「有正文」的步计速，
+  所以速度和首 token 永远为空。
+- 修法：
+  * `usage` 补 `prompt_tokens_details.cached_tokens`、`completion_tokens_details.reasoning_tokens`、
+    `cache_read_input_tokens` 等字段；流式最后一帧也用真实 usage。
+  * 工具步有 `time.firstToken` 时也计 TTFT；纯工具轮次的速度兜底为
+    `(本轮输出 + 思考) / 本轮模型用时`，不再显示「—」。
+  * 小于 1 tok/s 保留两位（`0.04 tok/s`），不再四舍五入成 `0`。
+- 验证：
+  * 同一长提示连发两次：第二次 `usage.prompt_tokens_details.cached_tokens=1984`；
+  * opencode CLI 真跑两轮：第二轮 `input 2057 / cache.read 12688`（第一轮 input 14745 / 0）；
+  * 真实会话重算：纯工具轮次能显示用时、首 token 和速度（旧消息无 reasoning，数值偏低；
+    新消息带上 reasoning 后速度会到几十 tok/s）。
+
+### 6. 旧会话恢复：缺少签名的旧工具调用自动丢弃
+
+- 现象：修复前/重启前已经产生的工具调用没有签名；点「继续」会反复重发同一段历史，
+  每次都被 400 `missing thought_signature`，重试 5 次也过不去。
+- 修法：`build_request` 发现某个 assistant functionCall 取不到签名时，
+  连同它对应的 `functionResponse` 一起丢弃，让模型重新生成一次工具调用；
+  日志记一条「丢弃 N 个缺少 thought_signature 的旧工具调用」。
+- 验证：构造「旧格式」请求（assistant tool_call + tool result + 无签名）调用真实端口，
+  返回 200 并给出新的 `tool_calls`，不再 400。
+- 注意：这会让模型重做被丢弃的那一步工具；已完成的工具结果不会复用。
+
+### 7. glob 报错与并行工具签名
+
+- `glob` 报 `ripgrep execution failed`：本机没有 `rg`，opencode 自动下载也失败。
+  已把官方 ripgrep 15.1.0 放到 `~/.cache/opencode/bin/rg`（opencode 的兜底路径）和
+  `~/.local/bin/rg`，并重启 opencode 服务。现在 `glob **/*` 能正常返回文件。
+- 并行工具调用：Gemini 一次返回多个 functionCall 时，**只有第一个带 thoughtSignature**，
+  后面的本来就没有。之前把后面的也当缺签名丢弃，导致模型反复重做。
+  现在只要求第一个有签名；第一个在就整批保留，后面的有签名就带上、没有就省略。
+  真机两轮验证（read + glob 并行）通过。
+- 旧会话：修复前已经积累了上百个无签名工具调用，继续点「继续」会每次都丢弃它们并重做；
+  建议停止旧回合、新建会话，新会话的工具调用和 glob 都正常。
+
 ### 回归
 
 - Rust：357 通过 / 7 忽略；Node：789 通过；`tsc --noEmit`、`vite build` 通过。

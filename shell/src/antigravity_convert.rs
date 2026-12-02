@@ -5,7 +5,7 @@
 //! `systemInstruction`、`tools[].functionDeclarations`。这里把 opencode 发来的
 //! OpenAI `messages` / `tools` 换过去，再把 SSE 响应换回来。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use serde_json::{json, Map, Value};
 
@@ -24,6 +24,11 @@ pub fn build_request(messages: &[Value], tools: Option<&Value>, params: &Value) 
     let mut contents: Vec<Value> = Vec::new();
     let mut system: Vec<Value> = Vec::new();
     let mut call_names: HashMap<String, String> = HashMap::new();
+    // 缺少 thoughtSignature 的旧工具调用：不能发回上游（会 400），
+    // 连同它的 tool 结果一起丢弃，让模型重新生成一次。
+    let mut missing_calls: HashSet<String> = HashSet::new();
+    let mut dropped = 0usize;
+    let mut dropped_details: Vec<String> = Vec::new();
 
     for message in messages {
         let role = message
@@ -45,6 +50,10 @@ pub fn build_request(messages: &[Value], tools: Option<&Value>, params: &Value) 
                     parts.push(json!({ "text": text }));
                 }
                 if let Some(calls) = message.get("tool_calls").and_then(Value::as_array) {
+                    // 先整理出每个调用和它的签名。Gemini 并行调用多个工具时，
+                    // 只在**第一个** functionCall 上带 thoughtSignature；后面的调用
+                    // 本来就没有签名，不能当缺签名丢掉。
+                    let mut prepared: Vec<(String, String, Value, Option<String>)> = Vec::new();
                     for call in calls {
                         let Some(function) = call.get("function") else {
                             continue;
@@ -53,10 +62,11 @@ pub fn build_request(messages: &[Value], tools: Option<&Value>, params: &Value) 
                         if name.is_empty() {
                             continue;
                         }
-                        let id = call.get("id").and_then(Value::as_str).unwrap_or("");
-                        if !id.is_empty() {
-                            call_names.insert(id.to_string(), name.to_string());
-                        }
+                        let id = call
+                            .get("id")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string();
                         let args = function.get("arguments").cloned().unwrap_or(json!({}));
                         let args = match args {
                             Value::String(text) => {
@@ -65,13 +75,45 @@ pub fn build_request(messages: &[Value], tools: Option<&Value>, params: &Value) 
                             other => other,
                         };
                         let args_text = args.to_string();
-                        let mut part = json!({ "functionCall": { "name": name, "args": args } });
-                        if let Some(signature) =
-                            crate::antigravity_signatures::get(id, name, &args_text)
-                        {
-                            part["thoughtSignature"] = json!(signature);
+                        let signature =
+                            crate::antigravity_signatures::get(&id, name, &args_text);
+                        prepared.push((id, name.to_string(), args, signature));
+                    }
+                    let first_signed = prepared
+                        .first()
+                        .map(|(_, _, _, signature)| signature.is_some())
+                        .unwrap_or(true);
+                    if !prepared.is_empty() && !first_signed {
+                        // 第一个调用没有签名（修复前/重启丢缓存/上游异常）：
+                        // 整个 tool_calls 批次发回去必 400，连同 tool 结果一起丢弃，
+                        // 让模型重新生成这一批调用。
+                        for (id, name, _, _) in &prepared {
+                            if !id.is_empty() {
+                                missing_calls.insert(id.clone());
+                            }
+                            dropped += 1;
+                            if dropped_details.len() < 200 {
+                                dropped_details.push(format!(
+                                    "{}:{}:has_name={}",
+                                    id,
+                                    name,
+                                    crate::antigravity_signatures::has_name(name)
+                                ));
+                            }
                         }
-                        parts.push(part);
+                    } else {
+                        // 第一个签名在就整批保留；后面的调用有签名就带上，没有就省略。
+                        for (id, name, args, signature) in prepared {
+                            if !id.is_empty() {
+                                call_names.insert(id, name.clone());
+                            }
+                            let mut part =
+                                json!({ "functionCall": { "name": name, "args": args } });
+                            if let Some(signature) = signature {
+                                part["thoughtSignature"] = json!(signature);
+                            }
+                            parts.push(part);
+                        }
                     }
                 }
                 push_content(&mut contents, "model", parts);
@@ -81,6 +123,10 @@ pub fn build_request(messages: &[Value], tools: Option<&Value>, params: &Value) 
                     .get("tool_call_id")
                     .and_then(Value::as_str)
                     .unwrap_or("");
+                if missing_calls.contains(id) {
+                    // 对应的 functionCall 已经丢弃，不能再单独发 functionResponse。
+                    continue;
+                }
                 let name = message
                     .get("name")
                     .and_then(Value::as_str)
@@ -104,6 +150,14 @@ pub fn build_request(messages: &[Value], tools: Option<&Value>, params: &Value) 
                 push_content(&mut contents, "user", parts);
             }
         }
+    }
+
+    if dropped > 0 {
+        let head = dropped_details.iter().take(3).cloned().collect::<Vec<_>>().join(", ");
+        let tail = dropped_details.iter().rev().take(3).cloned().collect::<Vec<_>>().join(", ");
+        crate::append_log(&format!(
+            "[antigravity] 丢弃 {dropped} 个缺少 thought_signature 的旧工具调用；head=[{head}] tail=[{tail}]\n"
+        ));
     }
 
     let mut request = json!({ "contents": contents });
@@ -467,6 +521,12 @@ mod tests {
                 "offset": { "type": "integer", "minimum": 0, "exclusiveMinimum": 0, "description": "start" }
             }, "required": ["path"] }
         }}]);
+        crate::antigravity_signatures::remember(
+            "c1",
+            "read_file",
+            "{\"path\":\"a.txt\"}",
+            "sig-test",
+        );
         let request = build_request(&messages, Some(&tools), &json!({}));
         assert_eq!(request["systemInstruction"]["parts"][0]["text"], "be brief");
         assert_eq!(request["contents"][0]["role"], "user");
@@ -496,8 +556,56 @@ mod tests {
     }
 
     #[test]
+    fn keeps_parallel_calls_when_first_is_signed() {
+        // Gemini 并行调用时只给第一个 functionCall 签名；后面的没有签名是正常的。
+        crate::antigravity_signatures::remember(
+            "parallel-signed-1",
+            "read_file",
+            "{\"path\":\"a\"}",
+            "parallel-sig",
+        );
+        let messages = vec![
+            json!({ "role": "user", "content": "hi" }),
+            json!({ "role": "assistant", "tool_calls": [
+                { "id": "parallel-signed-1", "type": "function",
+                  "function": { "name": "read_file", "arguments": "{\"path\":\"a\"}" } },
+                { "id": "parallel-unsigned-2", "type": "function",
+                  "function": { "name": "glob", "arguments": "{\"pattern\":\"**/*\"}" } }
+            ] }),
+            json!({ "role": "tool", "tool_call_id": "parallel-signed-1", "content": "a" }),
+            json!({ "role": "tool", "tool_call_id": "parallel-unsigned-2", "content": "b" }),
+        ];
+        let request = build_request(&messages, None, &json!({}));
+        let model = &request["contents"][1];
+        assert_eq!(model["role"], "model");
+        assert_eq!(model["parts"].as_array().unwrap().len(), 2);
+        assert_eq!(model["parts"][0]["functionCall"]["name"], "read_file");
+        assert_eq!(model["parts"][0]["thoughtSignature"], "parallel-sig");
+        assert_eq!(model["parts"][1]["functionCall"]["name"], "glob");
+        assert!(model["parts"][1].get("thoughtSignature").is_none());
+        assert_eq!(request["contents"][2]["parts"].as_array().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn drops_unsigned_tool_calls_and_their_results() {
+        let messages = vec![
+            json!({ "role": "user", "content": "hi" }),
+            json!({ "role": "assistant", "tool_calls": [{
+                "id": "unsigned-old-call-unique", "type": "function",
+                "function": { "name": "read_file", "arguments": "{\"path\":\"unsigned-unique-path\"}" }
+            }] }),
+            json!({ "role": "tool", "tool_call_id": "unsigned-old-call-unique", "content": "old result" }),
+        ];
+        let request = build_request(&messages, None, &json!({}));
+        let contents = request["contents"].as_array().expect("contents");
+        // 只保留原始用户消息；没有签名的旧 functionCall 和它的结果都丢弃
+        assert_eq!(contents.len(), 1);
+        assert_eq!(contents[0]["role"], "user");
+        assert!(contents[0]["parts"][0].get("text").is_some());
+    }
+
+    #[test]
     fn carries_thought_signature_back() {
-        crate::antigravity_signatures::clear();
         let mut state = ParseState::default();
         parse_event(
             &json!({ "response": { "candidates": [{ "content": { "parts": [{
@@ -523,11 +631,11 @@ mod tests {
             request["contents"][0]["parts"][0]["thoughtSignature"],
             "sig-1"
         );
-        crate::antigravity_signatures::clear();
     }
 
     #[test]
-    fn parses_text_and_function_calls() {        let mut state = ParseState::default();
+    fn parses_text_and_function_calls() {
+        let mut state = ParseState::default();
         parse_event(
             &json!({ "response": { "candidates": [{ "content": { "parts": [{ "text": "OK" }] } }] } }),
             &mut state,

@@ -124,13 +124,14 @@ export type ChatMessage = {
   files?: MessageFile[]
   /**
    * - created:   请求发起
+   * - firstToken: 模型输出第一个 token（含工具调用）的时间
    * - streamed:  模型输出结束（此时工具可能还没开始执行）
    * - completed: 这一步彻底结束（含工具执行）
    *
    * 算「模型在写多久」必须用 streamed：拿 completed 会把工具执行时间算进
    * 生成时间，速度直接掉到个位数。
    */
-  time?: { created?: number; streamed?: number; completed?: number }
+  time?: { created?: number; firstToken?: number; streamed?: number; completed?: number }
   model?: { id?: string; providerID?: string }
   tokens?: MessageTokens
   /**
