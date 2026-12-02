@@ -9,6 +9,7 @@ import test from 'node:test'
 
 import {
   applyRemoteModels,
+  ANTIGRAVITY_PRESET,
   canFetchModels,
   canSave,
   DEFAULT_CONTEXT,
@@ -18,6 +19,7 @@ import {
   effectiveOutput,
   EMPTY_FORM,
   formFromProvider,
+  GEMINI_WEB_PRESET,
   OPENCODE_FREE_BASE_URL,
   OPENCODE_FREE_KEY,
   OPENCODE_GO_BASE_URL,
@@ -33,7 +35,7 @@ import {
   visibleModels,
   WORKBUDDY_PRESET,
 } from '../src/components/providerForm.ts'
-import { normalizeBaseURL } from '../src/api/providerFormat.ts'
+import { normalizeBaseURL, GEMINI_BASE_URL } from '../src/api/providerFormat.ts'
 
 const FULL = {
   id: 'command-code',
@@ -47,9 +49,10 @@ const OPTIONS = [
   { id: 'deepseek/deepseek-v4-flash', name: 'DeepSeek V4 Flash', context: 128_000, output: 8_192 },
 ]
 
-test('预设：五个 ID 都避开 opencode 内置名', () => {
+test('预设：六个 ID 都避开 opencode 内置名', () => {
   assert.deepEqual(PRESETS.map((item) => item.id), [
     'deepseek-official',
+    'gemini-official',
     'opencode-zen',
     'opencode-free',
     'command-code',
@@ -63,6 +66,11 @@ test('预设：五个 ID 都避开 opencode 内置名', () => {
   for (const preset of PRESETS) {
     assert.equal(normalizeBaseURL(preset.baseURL), preset.baseURL, preset.id)
   }
+  // Gemini 走 `/v1beta/openai`：地址不能被补成 `/v1beta/openai/v1`
+  const gemini = PRESETS.find((item) => item.id === 'gemini-official')
+  assert.equal(gemini?.baseURL, GEMINI_BASE_URL)
+  assert.equal(gemini?.icon, 'gemini')
+  assert.equal(gemini?.baseURL.endsWith('/openai'), true)
   // OpenCode Go 必须走套餐端点；写成 /zen/v1 会被判按量付费并报 402 余额不足。
   const go = PRESETS.find((item) => item.id === 'opencode-zen')
   assert.equal(go?.baseURL, OPENCODE_GO_BASE_URL)
@@ -200,6 +208,10 @@ test('按地址反查预设图标', () => {
   assert.equal(presetForBaseURL('https://opencode.ai/zen/v1')?.id, 'opencode-zen')
   assert.equal(presetForBaseURL('https://opencode.ai/inference/go/openai/v1')?.id, 'opencode-zen')
   assert.equal(presetForBaseURL('https://api.commandcode.ai/provider/v1')?.id, 'command-code')
+  assert.equal(
+    presetForBaseURL('https://generativelanguage.googleapis.com/v1beta/openai')?.id,
+    'gemini-official',
+  )
   assert.equal(presetForBaseURL('http://127.0.0.1:3425/v1')?.id, 'magpie')
   // WorkBuddy 走本机转发：端口随机，靠路径认
   assert.equal(presetForBaseURL('http://127.0.0.1:54321/local/workbuddy/v1')?.id, 'workbuddy')
@@ -227,6 +239,39 @@ test('WorkBuddy 预设在界面现拼地址时仍能认出图标', () => {
   assert.equal(WORKBUDDY_PRESET.icon, 'workbuddy')
   // 地址留空是给界面按 origin 现拼的，别在预设里写死 127.0.0.1
   assert.equal(WORKBUDDY_PRESET.baseURL, '')
+})
+
+test('Gemini 网页版订阅预设：靠本机转发路径认，不写死端口', () => {
+  assert.equal(GEMINI_WEB_PRESET.id, 'gemini-web')
+  assert.equal(GEMINI_WEB_PRESET.icon, 'gemini')
+  assert.equal(GEMINI_WEB_PRESET.baseURL, '')
+  assert.equal(
+    presetForBaseURL('http://127.0.0.1:17800/local/gemini/v1')?.id,
+    'gemini-web',
+  )
+  assert.equal(
+    presetForBaseURL('http://127.0.0.1:17800/u/abc/local/gemini/v1')?.id,
+    'gemini-web',
+  )
+  // API Key 那条 Gemini 预设不能被本机转发抢走
+  assert.equal(
+    presetForBaseURL('https://generativelanguage.googleapis.com/v1beta/openai')?.id,
+    'gemini-official',
+  )
+})
+
+test('Antigravity 订阅预设：靠本机转发路径认，地址留空', () => {
+  assert.equal(ANTIGRAVITY_PRESET.id, 'antigravity')
+  assert.equal(ANTIGRAVITY_PRESET.icon, 'gemini')
+  assert.equal(ANTIGRAVITY_PRESET.baseURL, '')
+  assert.equal(
+    presetForBaseURL('http://127.0.0.1:17800/local/antigravity/v1')?.id,
+    'antigravity',
+  )
+  assert.equal(
+    presetForBaseURL('http://127.0.0.1:17800/u/abc/local/antigravity/v1')?.id,
+    'antigravity',
+  )
 })
 
 test('toDraft 只取校验需要的四个字段', () => {

@@ -1,11 +1,11 @@
-import { DEEPSEEK_BASE_URL } from '../api/providerFormat.ts'
+import { DEEPSEEK_BASE_URL, GEMINI_BASE_URL } from '../api/providerFormat.ts'
 import type { ModelFilter } from '../api/providerFree.ts'
 
 /**
  * 预设数据与地址识别（纯数据 + 纯函数，不含表单状态）。
  *
  * 为什么单独一个文件：`providerForm.ts` 已经装了表单状态机、模型合并、保存清单，
- * 再加五个预设与地址反查就破 300 行墙。这里只放「有哪些预设」和「这个地址属于哪一条」，
+ * 再加上所有预设与地址反查就破 300 行墙。这里只放「有哪些预设」和「这个地址属于哪一条」，
  * 与表单如何组装无关。
  */
 
@@ -32,7 +32,7 @@ export type ProviderPreset = {
   id: string
   name: string
   baseURL: string
-  icon: 'deepseek' | 'opencode' | 'commandcode' | 'magpie' | 'workbuddy' | 'maxi'
+  icon: 'deepseek' | 'gemini' | 'opencode' | 'commandcode' | 'magpie' | 'workbuddy' | 'maxi'
   /**
    * 预设自带的默认 key。
    *
@@ -70,6 +70,31 @@ export const WORKBUDDY_PRESET: ProviderPreset = {
 }
 
 /**
+ * Gemini 网页版订阅的本机转发端点。
+ *
+ * 和 WorkBuddy 一样，baseURL 留空：exe 端口随机、远程入口带 `/u/<id>/` 前缀，
+ * 由界面按当前 origin 现拼。登录窗口与 Cookie 都由外壳负责，不走 API Key。
+ */
+export const GEMINI_WEB_PRESET: ProviderPreset = {
+  id: 'gemini-web',
+  name: 'Gemini 网页版（仅聊天）',
+  baseURL: '',
+  icon: 'gemini',
+}
+
+/**
+ * Antigravity 订阅的本机转发端点。
+ *
+ * 登录由 Antigravity 自己做；baseURL 同样留空，由界面按当前 origin 现拼。
+ */
+export const ANTIGRAVITY_PRESET: ProviderPreset = {
+  id: 'antigravity',
+  name: 'Antigravity 订阅',
+  baseURL: '',
+  icon: 'gemini',
+}
+
+/**
  * 所有预设。
  *
  * ID 必须避开 opencode 内置的 provider 名（deepseek / opencode / opencode-go / commandcode…）：
@@ -79,6 +104,10 @@ export const WORKBUDDY_PRESET: ProviderPreset = {
  */
 export const PRESETS: ProviderPreset[] = [
   { id: 'deepseek-official', name: 'DeepSeek 官方', baseURL: DEEPSEEK_BASE_URL, icon: 'deepseek' },
+  // Gemini 也走 OpenAI 兼容层（`/v1beta/openai`），key 用 AI Studio 生成的 API Key。
+  // id 不叫 `google` / `gemini`：那是 opencode 内置 provider 名，会把自家模型目录
+  // 合并进来，勾选就失效了（与 deepseek / opencode 同样的坑）。
+  { id: 'gemini-official', name: 'Gemini API Key', baseURL: GEMINI_BASE_URL, icon: 'gemini' },
   // id 保持 `opencode-zen`（历史名字），不要换成 `opencode-go`：
   //   1. 那是 opencode 内置 provider 名，会把自己那份模型目录合并进来，勾选失效；
   //   2. 老配置里存的也是 `opencode-zen`，换了会让同一条变成两个 provider。
@@ -132,6 +161,10 @@ export function presetForBaseURL(raw: string): ProviderPreset | null {
   }
   // WorkBuddy 的本地转发：端口随机，只能靠路径认
   if (pathname.includes('/local/workbuddy/v1')) return WORKBUDDY_PRESET
+  // Gemini 网页版订阅：同样靠本机转发路径认
+  if (pathname.includes('/local/gemini/v1')) return GEMINI_WEB_PRESET
+  // Antigravity 订阅：同上
+  if (pathname.includes('/local/antigravity/v1')) return ANTIGRAVITY_PRESET
   // 本机梯子转发（/local/relay/<secret>/go|cc）：dev 里界面拿到的是原始地址，
   // 外壳会还原成上游；两边都认，图标才不会退化成首字母。
   if (pathname.includes('/local/relay/')) {
@@ -153,6 +186,7 @@ export function presetForBaseURL(raw: string): ProviderPreset | null {
   const known: Record<string, string> = {
     'api.deepseek.com': 'deepseek-official',
     'deepseek.com': 'deepseek-official',
+    'generativelanguage.googleapis.com': 'gemini-official',
     'api.commandcode.ai': 'command-code',
     'commandcode.ai': 'command-code',
     '127.0.0.1:3425': 'magpie',

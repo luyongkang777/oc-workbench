@@ -12,6 +12,8 @@ import type { ProviderController } from '../hooks/useProviderPanel'
 import type { ProviderSyncController } from '../hooks/useProviderSync'
 import MaxiCard from './MaxiCard'
 import WorkBuddyCard from './WorkBuddyCard'
+import GeminiCard from './GeminiCard'
+import AntigravityCard from './AntigravityCard'
 import ProviderList from './ProviderList'
 import ProviderModelList from './ProviderModelList'
 import ProviderQuotaBox from './ProviderQuotaBox'
@@ -154,6 +156,10 @@ export default function ProviderPanel({ controller, sync, open, onClose }: Props
                   「从本机客户端导入登录态」走 Windows DPAPI，非 Windows 下
                   available=false，点卡片会自动走扫码。 */}
               <MaxiCard controller={controller} open={open} />
+              {/* Gemini 网页版订阅：外壳里开独立登录窗口，复用 Google 登录态 */}
+              <GeminiCard controller={controller} open={open} />
+              {/* Antigravity 订阅：复用本机 Antigravity 登录态，支持原生工具调用 */}
+              <AntigravityCard controller={controller} open={open} />
             </div>
             {loading && providers.length === 0 ? (
               <div className="provider-empty">读取中…</div>

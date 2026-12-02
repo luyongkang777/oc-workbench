@@ -207,8 +207,13 @@ export function upsertProvider(config, { id, name, baseURL, apiKey, models }) {
     const context = Number(item?.context) || 0
     const output = Number(item?.output) || 0
     const next = { ...kept, name }
-    // 上下文以界面/上游给的为准；没给就保留旧值（没有就不写 limit）
-    if (context > 0) next.limit = output > 0 ? { context, output } : { context }
+    // 上下文以界面/上游给的为准；没给就保留旧值（没有就不写 limit）。
+    // 输出为 0 时保留旧 output：账号同步的旧配置常没带 output，不能把已知上限抹掉。
+    if (context > 0) {
+      const previousOutput = Number(kept?.limit?.output) || 0
+      const nextOutput = output > 0 ? output : previousOutput
+      next.limit = nextOutput > 0 ? { context, output: nextOutput } : { context }
+    }
     nextModels[key] = next
   }
   // 以旧条目为底：env / blacklist / whitelist / doc / 自定义 npm 都要留着，

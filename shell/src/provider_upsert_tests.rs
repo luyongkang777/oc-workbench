@@ -166,8 +166,39 @@ use std::path::PathBuf;
     }
 
     #[test]
-    fn omits_limit_when_unknown() {
-        let dir = temp_dir("no-limit");
+    fn keeps_existing_output_when_incoming_zero() {
+        let dir = temp_dir("keep-output");
+        let path = dir.join("opencode.json");
+        fs::write(
+            &path,
+            r#"{"provider":{"d":{"name":"D","options":{"baseURL":"https://d/v1","apiKey":"sk-1234567890abcdef"},"models":{"m":{"name":"m","limit":{"context":1048576,"output":262144}}}}}}"#,
+        )
+        .unwrap();
+        let saved = save_config(&path, |config| {
+            upsert_provider(
+                config,
+                "d",
+                "D",
+                "https://d/v1",
+                "sk-1234567890abcdef",
+                &[spec("m", 1_048_576, 0)],
+            )
+        })
+        .unwrap();
+        assert_eq!(
+            saved["provider"]["d"]["models"]["m"]["limit"]["context"],
+            1_048_576
+        );
+        // 账号同步的旧配置没带 output，不能把本地已知的 262k 抹掉
+        assert_eq!(
+            saved["provider"]["d"]["models"]["m"]["limit"]["output"],
+            262_144
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn omits_limit_when_unknown() {        let dir = temp_dir("no-limit");
         let path = dir.join("opencode.json");
         fs::write(&path, "{}").unwrap();
         let saved = save_config(&path, |config| {

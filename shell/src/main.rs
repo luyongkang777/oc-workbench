@@ -14,6 +14,12 @@
 mod auth;
 // 平台差异收口层：数据目录 / 进程 / 编码，业务模块只能经它取。
 mod platform;
+mod antigravity_auth;
+mod antigravity_client;
+mod antigravity_convert;
+mod antigravity_models;
+mod antigravity_proxy;
+mod antigravity_signatures;
 mod balance;
 mod body;
 mod browse;
@@ -26,6 +32,11 @@ mod fsindex;
 mod fsread;
 mod fssearch;
 mod fsutil;
+mod gemini_client;
+mod gemini_models;
+mod gemini_proxy;
+mod gemini_web;
+mod openai_sse;
 mod gitapi;
 mod gitbundle;
 mod projects;
@@ -34,6 +45,7 @@ mod provider;
 mod provider_apply;
 mod provider_io;
 mod provider_models;
+mod provider_models_gemini;
 mod provider_write;
 mod provider_upsert;
 mod provider_quota;
@@ -90,11 +102,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use tao::dpi::{LogicalSize, PhysicalPosition as TaoPosition, PhysicalSize as TaoSize};
 use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoop};
-use tao::window::WindowBuilder;
+use tao::window::{Window, WindowBuilder};
 #[cfg(windows)]
 use tao::platform::windows::WindowExtWindows;
 use wry::dpi::{PhysicalPosition, PhysicalSize, Position, Size};
-use wry::{Rect, WebViewBuilder};
+use wry::{PageLoadEvent, Rect, WebViewBuilder};
 // 只有 Windows 的 WebView2 后端有这类扩展（调试端口用），别在 mac 上导入。
 #[cfg(all(debug_assertions, windows))]
 use wry::WebViewBuilderExtWindows;
@@ -223,6 +235,8 @@ fn start_local(token: &str) -> Result<String, String> {
     relay::heal_provider_ports(port);
     workbuddy::heal_provider_port(port);
     maxi_auth::heal_provider(port);
+    gemini_web::heal_provider_port(port);
+    antigravity_auth::heal_provider_port(port);
     server::spawn_bootstrap(backend.clone(), last_error);
     // 后台采样「本机有没有会话在跑」：`/api/state` 的 busy 字段由它提供，
     // 手机顶部的设备条据此显示黄灯（在跑）/ 绿灯（空闲）。
@@ -614,12 +628,32 @@ fn run() -> Result<(), String> {
 
     // 上一次报给页面的最大化状态：只有变化时才 evaluate，避免 resize 期间刷屏。
     let mut last_maximized = false;
-    event_loop.run(move |event, _, control_flow| {
+    // Gemini 登录窗口：点「登录」时由事件循环创建，读 Cookie 时由主线程执行。
+    let gemini_login: Rc<RefCell<Option<(Window, Rc<wry::WebView>)>>> =
+        Rc::new(RefCell::new(None));
+    let gemini_proxy = event_loop.create_proxy();
+    gemini_web::set_waker({
+        let proxy = gemini_proxy.clone();
+        move || {
+            let _ = proxy.send_event(());
+        }
+    });
+    event_loop.run(move |event, event_loop_target, control_flow| {
         match event {
             Event::WindowEvent {
+                window_id,
                 event: WindowEvent::CloseRequested,
                 ..
             } => {
+                let is_login = gemini_login
+                    .borrow()
+                    .as_ref()
+                    .map(|(login, _)| login.id() == window_id)
+                    .unwrap_or(false);
+                if is_login {
+                    *gemini_login.borrow_mut() = None;
+                    return;
+                }
                 // 关窗前把用户拖出来的尺寸写回设置，下次启动沿用。
                 remember_window_size(&window, initial_logical, auto_logical);
                 // 隧道子进程必须一起清掉：留着它会让服务器端口继续被占，
@@ -629,12 +663,24 @@ fn run() -> Result<(), String> {
                 return;
             }
             Event::WindowEvent {
+                window_id,
                 event: WindowEvent::Resized(size),
                 ..
             } => {
+                let is_login = gemini_login
+                    .borrow()
+                    .as_ref()
+                    .map(|(login, _)| login.id() == window_id)
+                    .unwrap_or(false);
+                if is_login {
+                    if let Some((_, login)) = gemini_login.borrow().as_ref() {
+                        let _ = login.set_bounds(view_rect(size.width, size.height));
+                    }
+                    return;
+                }
                 // 窗口大小变化时 WebView 不会自己跟，必须手动 set_bounds。
                 let _ = webview.set_bounds(view_rect(size.width, size.height));
-                // 最大化/还原也会走到这里：顺手把标题栏按钮图标换过来。
+                // 最大化/还原也会走到这里，顺手把标题栏按钮图标换过来。
                 sync_maximized_state(&webview, &window, &mut last_maximized);
             }
             // IPC handler 用 EventLoopProxy 发来的唤醒信号。
@@ -645,6 +691,19 @@ fn run() -> Result<(), String> {
                     window.set_visible(true);
                     window.set_focus();
                     append_log("[single] 收到激活请求，窗口已前置\n");
+                }
+                // Gemini 登录窗口：HTTP 接口只置标志，真正建窗口必须回主循环。
+                if gemini_web::take_open_request() && gemini_login.borrow().is_none() {
+                    match open_gemini_login(event_loop_target, gemini_proxy.clone()) {
+                        Ok(pair) => {
+                            *gemini_login.borrow_mut() = Some(pair);
+                            append_log("[gemini] 已打开登录窗口\n");
+                        }
+                        Err(err) => append_log(&format!("[gemini] {err}\n")),
+                    }
+                }
+                if gemini_web::take_capture_request() {
+                    capture_gemini_cookies(&gemini_login);
                 }
                 // 窗口命令先处理：拖动要在用户的鼠标还按着的时候立刻进系统拖动循环。
                 for cmd in win_queue.borrow_mut().drain(..) {
@@ -689,6 +748,75 @@ fn run() -> Result<(), String> {
 
     #[allow(unreachable_code)]
     Ok(())
+}
+
+/// 打开 Gemini 登录窗口（独立窗口，不劫持工作台主页面）。
+///
+/// 登录页加载完成后置「读取 Cookie」标志并由主循环执行；Google 登录是多段跳转，
+/// 每次落到 `gemini.google.com` 都再读一次，没读到 `__Secure-1PSID` 就继续等。
+fn open_gemini_login(
+    target: &tao::event_loop::EventLoopWindowTarget<()>,
+    proxy: tao::event_loop::EventLoopProxy<()>,
+) -> Result<(Window, Rc<wry::WebView>), String> {
+    let window = WindowBuilder::new()
+        .with_title("登录 Gemini")
+        .with_inner_size(LogicalSize::new(520.0, 760.0))
+        .with_min_inner_size(LogicalSize::new(420.0, 560.0))
+        .build(target)
+        .map_err(|err| format!("创建登录窗口失败：{err}"))?;
+    let builder = WebViewBuilder::new()
+        .with_url("https://gemini.google.com/app")
+        .with_on_page_load_handler(move |event, url| {
+            if matches!(event, PageLoadEvent::Finished) && url.contains("gemini.google.com") {
+                gemini_web::ask_capture();
+                let _ = proxy.send_event(());
+            }
+        });
+    let webview = builder
+        .build(&window)
+        .map_err(|err| format!("创建登录页失败：{err}"))?;
+    Ok((window, Rc::new(webview)))
+}
+
+/// 从登录窗口的 HttpOnly Cookie 里取登录态；读到就落盘并关掉窗口。
+///
+/// `cookies()` 在主线程会短时间泵运行循环，可能重入本函数：用 CAS 挡住。
+fn capture_gemini_cookies(slot: &Rc<RefCell<Option<(Window, Rc<wry::WebView>)>>>) {
+    static CAPTURING: AtomicBool = AtomicBool::new(false);
+    if CAPTURING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let webview = slot.borrow().as_ref().map(|(_, webview)| webview.clone());
+    let Some(webview) = webview else {
+        CAPTURING.store(false, Ordering::SeqCst);
+        return;
+    };
+    let cookies = webview.cookies();
+    CAPTURING.store(false, Ordering::SeqCst);
+    let cookies = match cookies {
+        Ok(cookies) => cookies,
+        Err(err) => {
+            append_log(&format!("[gemini] 读登录 Cookie 失败：{err}\n"));
+            return;
+        }
+    };
+    let pairs: Vec<(String, String, String)> = cookies
+        .iter()
+        .map(|cookie| {
+            (
+                cookie.name().to_string(),
+                cookie.value().to_string(),
+                cookie.domain().unwrap_or("").to_string(),
+            )
+        })
+        .collect();
+    if let Some(auth) = gemini_web::auth_from_pairs(&pairs) {
+        gemini_web::save(&auth);
+        append_log("[gemini] 已从登录窗口读取到网页版登录态\n");
+        *slot.borrow_mut() = None;
+    } else {
+        append_log("[gemini] 登录页还没有 __Secure-1PSID，继续等待登录完成\n");
+    }
 }
 
 /// 调试版的远程调试参数（发布版不编译这段；非 Windows 没有这个接口）。

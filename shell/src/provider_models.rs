@@ -51,9 +51,15 @@ pub(crate) fn fetch_models(base_url: &str, api_key: &str) -> Result<Vec<Value>, 
     let text = String::from_utf8_lossy(&bytes).to_string();
     let parsed: Value = serde_json::from_str(&text)
         .map_err(|_| format!("上游返回的不是 JSON：{}", truncate(&text, 120)))?;
-    let models = collect_models(&parsed);
+    let mut models = collect_models(&parsed);
     if models.is_empty() {
         return Err("上游没有返回任何模型（响应里找不到 id / data / models）".to_string());
+    }
+    // Gemini 的 OpenAI 兼容清单不带上下文长度：用同一把 key 读原生 /v1beta/models，
+    // 补上 inputTokenLimit / outputTokenLimit，并排掉 embedding 这类不能对话的模型。
+    // 原生接口失败时保留 OpenAI 清单（拿不到就退回默认值，不影响「获取模型」）。
+    if crate::provider_models_gemini::is_gemini(base_url) {
+        crate::provider_models_gemini::enrich(&mut models, api_key);
     }
     Ok(models)
 }
@@ -155,11 +161,14 @@ fn model_value(item: &Value) -> Value {
         .and_then(Value::as_u64)
         .or_else(|| item.get("context_length").and_then(Value::as_u64))
         .or_else(|| item.get("context_window").and_then(Value::as_u64))
+        // 本机转发（Antigravity/Gemini 网页版）直接给顶层 context/output
+        .or_else(|| item.get("context").and_then(Value::as_u64))
         .unwrap_or(0);
     let output = limit
         .and_then(|value| value.get("output"))
         .and_then(Value::as_u64)
         .or_else(|| item.get("max_output_tokens").and_then(Value::as_u64))
+        .or_else(|| item.get("output").and_then(Value::as_u64))
         .unwrap_or(0);
     let kind = item
         .get("type")

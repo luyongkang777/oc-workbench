@@ -306,6 +306,37 @@ REVIEW: 中 | 🔴0 🟡1 🟢2 | 结论: Approve
   （558px 滚动宽度正确截到 391px，外层 420px 容器无溢出）。
 - 🟢 实测确认新正则不误伤 "free plan" / "freely" / "freeway" 这类无关词。
 
+## 2026-12-02 接入 Google Gemini
+
+需求：在第三方 API 面板里直接接 Gemini，不用手改 `opencode.json`。
+
+### 做了什么
+
+- 新预设 `gemini-official`（显示名「Gemini API Key」）：
+  * 地址 `https://generativelanguage.googleapis.com/v1beta/openai`
+  * key 用 [AI Studio](https://aistudio.google.com/apikey) 生成的 Gemini API Key
+  * id 不叫 `google` / `gemini`：那是 opencode 内置 provider 名，会合并自家模型目录，勾选失效。
+- `normalizeBaseURL` 新增 `/v1beta/openai` 识别：版本段后还有 `/openai`，
+  以前会误补成 `/v1beta/openai/v1`（404）。
+- 图标取自官方 Gemini sparkle SVG，存 `src/assets/providers/gemini.svg`。
+- 拉模型时补上下文：OpenAI 兼容清单不带 token 上限，外壳与 dev 都会再用同一把 key
+  读原生 `GET /v1beta/models`，补 `inputTokenLimit` / `outputTokenLimit`，并把
+  `displayName` 当模型名；`supportedGenerationMethods` 不含 `generateContent` 的
+  （embedding 等）排掉。
+- 保护：原生接口失败、或元数据异常导致过滤后一个不剩时，保留 OpenAI 清单，
+  不清空用户已有模型。
+- 额度：Gemini 没有公开的余额/配额接口，如实显示「到控制台查看」+ AI Studio 按钮。
+
+### 验证
+
+- 单测：`providerGemini.test.mjs` 5 条（地址识别 / 上下文补全 / embedding 过滤 / 别名保留 / 不清空）；
+  `providerFormat` / `providerForm` 增加 Gemini 地址与预设断言。
+- Rust：`cargo test provider_models_gemini` 4 条全绿；`tsc --noEmit` 通过。
+- 端点按官方文档核对，并用无效 key 探测过原生 `/v1beta/models` 会正常返回 400 JSON
+  （不是 404/HTML），说明地址与鉴权头正确。
+- **待真机**：还需要一把有效 Gemini Key，点一次「获取模型」确认清单数量、
+  上下文数值与真实对话；本次没有 key，未伪造这步结果。
+
 ## 已知边界
 
 - 保存后 opencode 是否**热加载**配置未验证（面板文案写成「没出现就重启服务」）——实测会热加载。

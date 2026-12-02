@@ -636,3 +636,24 @@
 .provider-wb-error {
   color: var(--danger-soft);
 }
+
+/* Gemini 网页版：登录窗口失败时的 Cookie 导入框（跨整行，不挤卡片） */
+.provider-cookie-form {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid var(--line-1);
+  border-radius: 8px;
+  background: var(--bg-2);
+}
+
+.provider-cookie-text {
+  width: 100%;
+  min-height: 64px;
+  resize: vertical;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: var(--fs-xs);
+  word-break: break-all;
+}

@@ -38,6 +38,8 @@ export {
   presetForBaseURL,
   MAXI_PRESET,
   WORKBUDDY_PRESET,
+  GEMINI_WEB_PRESET,
+  ANTIGRAVITY_PRESET,
   type ProviderPreset,
 } from './providerPresetsData.ts'
 

@@ -12,6 +12,7 @@ import {
   metersText,
   nextResetText,
   percentLeft,
+  percentText,
   pointsText,
   quotaDetailText,
   quotaText,
@@ -155,6 +156,24 @@ test('Command Code 额度：总剩余百分比 + 滚动窗口', () => {
   // 其它类型不产生文案
   assert.equal(creditsText({ ok: true, kind: 'console', consoleUrl: 'x', note: 'y' }), '')
   assert.equal(creditsText(null), '')
+})
+
+test('Antigravity 额度直接显示剩余百分比', () => {
+  const quota = {
+    ok: true,
+    kind: 'percent',
+    remaining: 0.8558,
+    resetsAt: '2026-12-02T14:15:15Z',
+    consoleUrl: 'https://antigravity.google',
+  }
+  const text = percentText(quota)
+  assert.match(text, /^剩余 85%/)
+  assert.match(text, /重置 /)
+  // 没有重置时间时只留百分比
+  assert.equal(percentText({ ...quota, resetsAt: '' }), '剩余 85%')
+  // 其它类型不产生文案
+  assert.equal(percentText({ ok: true, kind: 'console', consoleUrl: 'x', note: 'y' }), '')
+  assert.equal(percentText(null), '')
 })
 
 test('WorkBuddy 积分文案：总额 + 连续天数 + 今日签到状态', () => {

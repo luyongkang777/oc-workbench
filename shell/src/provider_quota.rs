@@ -130,6 +130,31 @@ pub fn handle(request: Request, path: &str, url: &str) {
             }),
             Err(message) => json!({ "ok": false, "kind": "balance", "error": message }),
         }
+    } else if is_gemini_web(&base_url) {
+        json!({
+            "ok": true,
+            "kind": "console",
+            "consoleUrl": "https://gemini.google.com/app",
+            "note": "Gemini 网页版订阅没有公开的额度接口，请到 Gemini 页面查看",
+        })
+    } else if is_antigravity(&base_url) {
+        let models = crate::antigravity_client::models();
+        let (remaining, resets) = crate::antigravity_client::quota(&models);
+        match remaining {
+            Some(remaining) => json!({
+                "ok": true,
+                "kind": "percent",
+                "remaining": remaining,
+                "resetsAt": resets,
+                "consoleUrl": "https://antigravity.google",
+            }),
+            None => json!({
+                "ok": true,
+                "kind": "console",
+                "consoleUrl": "https://antigravity.google",
+                "note": "Antigravity 没返回额度信息，请到 Antigravity 查看",
+            }),
+        }
     } else {
         json!({
             "ok": true,
@@ -164,6 +189,19 @@ fn is_opencode(base_url: &str) -> bool {
     base_url.to_ascii_lowercase().contains("opencode.ai")
 }
 
+/// Gemini 网页版订阅走本机转发 `/local/gemini/v1`；上游主机也认一下。
+fn is_gemini_web(base_url: &str) -> bool {
+    let lower = base_url.to_ascii_lowercase();
+    lower.contains("/local/gemini/v1") || lower.contains("gemini.google.com")
+}
+
+/// Antigravity 订阅走本机转发 `/local/antigravity/v1`。
+fn is_antigravity(base_url: &str) -> bool {
+    base_url
+        .to_ascii_lowercase()
+        .contains("/local/antigravity/v1")
+}
+
 /// OpenCode GO 套餐的三个计量窗口。
 ///
 /// 返回 `{ fiveHour: {used, limit, resetsAt}, week: {...}, month: {...} }`，
@@ -176,6 +214,13 @@ fn console_url(base_url: &str) -> &'static str {
         "https://commandcode.ai/studio"
     } else if lower.contains("deepseek.com") {
         "https://platform.deepseek.com/top_up"
+    } else if lower.contains("generativelanguage.googleapis.com") {
+        // Gemini 没有公开的余额/配额接口，能看额度与建 key 的地方都在 AI Studio。
+        "https://aistudio.google.com/apikey"
+    } else if lower.contains("/local/gemini/v1") || lower.contains("gemini.google.com") {
+        "https://gemini.google.com/app"
+    } else if lower.contains("/local/antigravity/v1") {
+        "https://antigravity.google"
     } else {
         // 自定义中转站：没有可指的页面，界面据此隐藏「查看额度」链接
         ""

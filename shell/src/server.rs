@@ -496,6 +496,18 @@ fn handle(request: tiny_http::Request, ctx: &Ctx) {
         return;
     }
 
+    // Gemini 网页版转发：opencode 同样不带页面令牌，用 settings.json 的 geminiKey。
+    if path.starts_with("/local/gemini/v1/") {
+        crate::gemini_proxy::handle(request, &path, &url);
+        return;
+    }
+
+    // Antigravity 订阅转发：同样给 opencode 用，用 antigravityKey 鉴权。
+    if path.starts_with("/local/antigravity/v1/") {
+        crate::antigravity_proxy::handle(request, &path, &url);
+        return;
+    }
+
     // 本地文件通道：直接读磁盘，不经过 opencode。同样要 token（页面从 IPC 拿）。
     if path == "/local" || path.starts_with("/local/") {
         if !token_allowed(&request, ctx) {
@@ -559,6 +571,14 @@ fn handle(request: tiny_http::Request, ctx: &Ctx) {
         }
         if path == "/local/workbuddy" || path.starts_with("/local/workbuddy/") {
             crate::workbuddy::handle(request, &path, &url);
+            return;
+        }
+        if path == "/local/gemini" || path.starts_with("/local/gemini/") {
+            crate::gemini_web::handle(request, &path, &url);
+            return;
+        }
+        if path == "/local/antigravity" || path.starts_with("/local/antigravity/") {
+            crate::antigravity_auth::handle(request, &path, &url);
             return;
         }
         // 第三方 API 接入：读写 opencode.json 的 provider 段 + 拉 /models。

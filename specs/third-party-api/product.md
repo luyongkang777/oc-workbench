@@ -4,10 +4,16 @@
 
 在 OpenCode 工作台里直接配置模型服务商，不用手改 `~/.config/opencode/opencode.json`：
 
-1. 内置三个预设，点一下填好 id / 名称 / 地址，只需要补密钥：
+1. 内置预设，点一下填好 id / 名称 / 地址，只需要补密钥：
    * **DeepSeek 官方** `https://api.deepseek.com/v1`
-   * **OpenCode Go** `https://opencode.ai/zen/v1`
+   * **Gemini API Key** `https://generativelanguage.googleapis.com/v1beta/openai`（AI Studio 生成的 API Key）
+   * **OpenCode Go** `https://opencode.ai/inference/go/openai/v1`
+   * **OpenCode 免费模型** `https://opencode.ai/inference/openai/v1`（key 固定为 `public`）
    * **Command Code** `https://api.commandcode.ai/provider/v1`
+
+> Gemini 另有一条「网页版订阅」通道：登录 Google AI Pro / Ultra 账号，不走 API Key。
+> 实测网页版只能聊天、拒绝外部工具调用；需要编码代理请用 `specs/antigravity-subscription/`
+> 的 Antigravity 订阅通道（原生工具调用）。
 2. 支持**自定义**任意 OpenAI 兼容端点（id、显示名、baseURL、apiKey 全可填）。
 3. 保存后能**自动获取模型列表**（`GET {baseURL}/models`），勾选要启用的模型写进 provider。
 
@@ -23,6 +29,7 @@ opencode 对**内置 ID**（`opencode` / `opencode-go` / `commandcode` / `deepse
 | 服务商 | 能否拿到剩余额度 | 界面显示 |
 |---|---|---|
 | DeepSeek 官方 | 能（`GET /user/balance`） | 余额 ¥16.50 |
+| Google Gemini | 不能（没有公开的余额/配额接口） | 「额度：到控制台查看」+ 打开 AI Studio 按钮 |
 | OpenCode Go | 不能（`/zen/v1/usage`、`/me`、`/billing` 全 404，响应头也没有配额字段） | 「额度：到控制台查看」+ 打开控制台按钮 |
 | Command Code | 不能（`/provider/v1/usage|credits|limits|billing` 全 404） | 同上（Studio） |
 
@@ -48,6 +55,9 @@ opencode 对**内置 ID**（`opencode` / `opencode-go` / `commandcode` / `deepse
 5. 删除某个 provider → 只删那一条，其余保留；`provider` 段删空后保留 `{}` 而不是整个键消失。
 6. 配置文件不是合法 JSON 时**拒绝写**并说明原因（不能拿默认值覆盖用户手改内容）。
 7. `npm test` 覆盖纯函数（baseURL 规范化、密钥掩码、草稿校验、模型合并）。
+8. 「Google Gemini」预设地址必须是 `https://generativelanguage.googleapis.com/v1beta/openai`（不能再补 `/v1`）；
+   拉模型时用同一把 key 读原生 `/v1beta/models`，把 `inputTokenLimit` / `outputTokenLimit` 写进模型上限，
+   并排掉 embedding 这类不能对话的模型；原生接口失败时保留 OpenAI 清单，不清空配置。
 
 ## 约束
 

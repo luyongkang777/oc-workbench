@@ -1,5 +1,6 @@
 import {
   creditsText,
+  percentText,
   pointsText,
   metersText,
   nextResetText,
@@ -41,6 +42,7 @@ export default function ProviderQuotaBox({ quota, usage, onOpenConsole }: Props)
   // 否则行首会多出一个孤零零的分隔符。
   const meters = quota.ok && quota.kind === 'meters' ? metersText(quota) : ''
   const credits = quota.ok && quota.kind === 'credits' ? creditsText(quota) : ''
+  const percent = quota.ok && quota.kind === 'percent' ? percentText(quota) : ''
   const points = quota.ok && quota.kind === 'points' ? pointsText(quota) : ''
   const metersUsage = meters && usageLine ? ` · ${usageLine}` : ''
   const creditsUsage = credits && usageLine ? ` · ${usageLine}` : ''
@@ -73,6 +75,20 @@ export default function ProviderQuotaBox({ quota, usage, onOpenConsole }: Props)
           <span className="provider-quota-line" title={titleFor(quota, reset)}>
             {credits}
             {creditsUsage}
+          </span>
+          {quota.consoleUrl ? (
+            <button type="button" className="provider-btn" onClick={() => onOpenConsole(quota.consoleUrl)}>
+              打开控制台
+            </button>
+          ) : null}
+        </>
+      ) : null}
+
+      {quota.ok && quota.kind === 'percent' ? (
+        <>
+          <span className="provider-quota-line">
+            {percent}
+            {usageLine ? ` · ${usageLine}` : ''}
           </span>
           {quota.consoleUrl ? (
             <button type="button" className="provider-btn" onClick={() => onOpenConsole(quota.consoleUrl)}>

@@ -4,6 +4,8 @@ import { localBalancePlugin } from './scripts/dev-local-balance.mjs'
 import { localFsPlugin } from './scripts/dev-local-fs.mjs'
 import { localGitPlugin } from './scripts/dev-local-git.mjs'
 import { localProviderPlugin } from './scripts/dev-local-provider.mjs'
+import { localGeminiPlugin } from './scripts/dev-local-gemini.mjs'
+import { localAntigravityPlugin } from './scripts/dev-local-antigravity.mjs'
 import { localUpdatePlugin } from './scripts/dev-local-update.mjs'
 import { localWorkBuddyPlugin } from './scripts/dev-local-workbuddy.mjs'
 import { localMaxiPlugin } from './scripts/dev-local-maxi.mjs'
@@ -108,6 +110,10 @@ export default defineConfig(async ({ command, isPreview }) => {
       // WorkBuddy 登录：dev 里没有外壳，用 Node 补一份同语义实现
       localWorkBuddyPlugin(),
       localMaxiPlugin(),
+      // Gemini 网页版订阅：dev 没有登录窗口，只补「导入 Cookie + 聊天转发」
+      localGeminiPlugin(),
+      // Antigravity 订阅：dev 读同一把钥匙串，转 Code Assist
+      localAntigravityPlugin(),
       // 第三方 API 接入：provider 读写 + 拉 /models，dev 只补接口
       localProviderPlugin(),
       // 工作台自身的更新：dev 里没有外壳，补一份模拟实现（不替换 exe）

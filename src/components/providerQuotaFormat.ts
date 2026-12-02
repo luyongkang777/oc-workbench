@@ -42,6 +42,15 @@ export type ProviderQuota =
     }
   | {
       ok: true
+      kind: 'percent'
+      /** 剩余比例（0~1），来自 Antigravity 的 quotaInfo.remainingFraction */
+      remaining: number
+      /** 重置时间（ISO 字符串） */
+      resetsAt: string
+      consoleUrl: string
+    }
+  | {
+      ok: true
       kind: 'points'
       /** WorkBuddy：积分（签到活动的 total/today/daily） */
       credits: { total: number; today: number; daily: number }
@@ -113,6 +122,20 @@ function resetText(iso: string): string {
   if (Number.isNaN(date.getTime())) return ''
   const pad = (value: number) => String(value).padStart(2, '0')
   return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
+
+/**
+ * Antigravity 订阅额度：`剩余 85% · 重置 12-02 22:15`。
+ *
+ * 上游给的是 `quotaInfo.remainingFraction`（0~1），直接显示剩余百分比；
+ * 重置时间有就带上，没有就只写百分比。
+ */
+export function percentText(quota: ProviderQuota | null | undefined): string {
+  if (!quota || !quota.ok || quota.kind !== 'percent') return ''
+  if (!Number.isFinite(quota.remaining)) return ''
+  const percent = Math.max(0, Math.min(100, Math.floor(quota.remaining * 100)))
+  const reset = resetText(quota.resetsAt)
+  return reset ? `剩余 ${percent}% · 重置 ${reset}` : `剩余 ${percent}%`
 }
 
 /**

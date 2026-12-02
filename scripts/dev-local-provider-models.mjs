@@ -4,6 +4,63 @@ import { httpError } from './dev-local-provider-util.mjs'
 
 const NET_TIMEOUT = 20_000
 
+/** Gemini 原生模型清单（OpenAI 兼容清单不带上下文长度）。 */
+const GEMINI_NATIVE_MODELS = 'https://generativelanguage.googleapis.com/v1beta/models'
+
+export function isGeminiBase(baseURL) {
+  return String(baseURL || '').toLowerCase().includes('generativelanguage.googleapis.com')
+}
+
+/**
+ * 用 Gemini 原生 `/v1beta/models` 补上下文 / 输出上限，并排掉不能对话的模型。
+ *
+ * 与 `shell/src/provider_models_gemini.rs` 同口径：拿不到元数据或过滤后一个不剩时，
+ * 保留原清单——不能因为上游异常把用户的模型清单清空。
+ */
+export function applyGeminiMetadata(models, payload) {
+  const list = Array.isArray(payload?.models) ? payload.models : null
+  if (!list) return models
+  const byId = new Map()
+  for (const item of list) {
+    if (typeof item?.name === 'string') {
+      byId.set(item.name, item)
+      byId.set(item.name.replace(/^models\//, ''), item)
+    }
+    if (typeof item?.baseModelId === 'string') byId.set(item.baseModelId, item)
+  }
+  const kept = []
+  for (const model of models) {
+    const meta = byId.get(model.id)
+    if (!meta) {
+      kept.push(model)
+      continue
+    }
+    const methods = meta.supportedGenerationMethods
+    if (Array.isArray(methods) && methods.length > 0 && !methods.includes('generateContent')) {
+      continue
+    }
+    const context = Number(meta.inputTokenLimit) || 0
+    const output = Number(meta.outputTokenLimit) || 0
+    const displayName = typeof meta.displayName === 'string' ? meta.displayName.trim() : ''
+    kept.push({
+      ...model,
+      name: displayName || model.name,
+      context: context > 0 ? context : model.context,
+      output: output > 0 ? output : model.output,
+    })
+  }
+  return kept.length > 0 ? kept : models
+}
+
+async function fetchGeminiNative(apiKey) {
+  const res = await fetch(GEMINI_NATIVE_MODELS, {
+    headers: { 'x-goog-api-key': apiKey, accept: 'application/json' },
+    signal: AbortSignal.timeout(NET_TIMEOUT),
+  })
+  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+  return res.json()
+}
+
 export function pickModelOptions(payload) {
   const out = []
   const push = (item) => {
@@ -20,8 +77,13 @@ export function pickModelOptions(payload) {
     if (out.some((seen) => seen.id === key)) return
     const limit = item?.limit || {}
     const context =
-      Number(limit.context) || Number(item?.context_length) || Number(item?.context_window) || 0
-    const output = Number(limit.output) || Number(item?.max_output_tokens) || 0
+      Number(limit.context) ||
+      Number(item?.context_length) ||
+      Number(item?.context_window) ||
+      Number(item?.context) ||
+      0
+    const output =
+      Number(limit.output) || Number(item?.max_output_tokens) || Number(item?.output) || 0
     out.push({
       id: key,
       name: typeof item?.name === 'string' && item.name.trim() ? item.name.trim() : key,
@@ -130,7 +192,14 @@ export async function fetchModels(baseURL, apiKey) {
   }
   const models = pickModelOptions(parsed)
   if (models.length === 0) throw httpError(502, '上游没有返回任何模型（响应里找不到 id / data / models）')
-  return models
+  if (!isGeminiBase(baseURL)) return models
+  // Gemini 的 OpenAI 清单没有上下文长度：再读一次原生接口补全。
+  // 原生接口失败（key 权限、网络）时保留 OpenAI 清单，不阻断「获取模型」。
+  try {
+    return applyGeminiMetadata(models, await fetchGeminiNative(apiKey))
+  } catch {
+    return models
+  }
 }
 
 export function isMasked(key) {

@@ -12,6 +12,14 @@
 /** DeepSeek 官方端点。`/v1` 必须带上，OpenAI 兼容层挂在它下面。 */
 export const DEEPSEEK_BASE_URL = 'https://api.deepseek.com/v1'
 
+/**
+ * Google Gemini 的 OpenAI 兼容端点。
+ *
+ * 它挂在 `/v1beta/openai` 下（不是 `/v1`），版本段后面还有一段固定后缀，
+ * 规范化时不能再补 `/v1`，否则会拼成 `/v1beta/openai/v1`（404）。
+ */
+export const GEMINI_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta/openai'
+
 /** 一条 provider 草稿（界面上的表单值）。 */
 export type ProviderDraft = {
   /** 写进 opencode.json 的键名，切模型时就是 providerID */
@@ -70,8 +78,12 @@ export function normalizeBaseURL(raw: string): string {
   url.hash = ''
 
   let path = url.pathname.replace(/\/+$/, '')
-  // 已经带版本段就原样（`/v1` / `/v2` / `/v1beta` / `/openai/v1`）
-  if (!/\/v\d+[a-z0-9]*$/i.test(path)) {
+  // 已经带版本段就原样（`/v1` / `/v2` / `/v1beta` / `/openai/v1`）。
+  // 另外要认 `/v1beta/openai`（Gemini）：版本段后面还有固定后缀，
+  // 只按「末尾是版本号」判断会误补成 `/v1beta/openai/v1`。
+  const versioned = /\/v\d+[a-z0-9]*$/i.test(path)
+  const versionedOpenAI = /\/v\d+[a-z0-9]*\/openai$/i.test(path)
+  if (!versioned && !versionedOpenAI) {
     path = `${path}/v1`
   }
   return `${url.origin}${path}`

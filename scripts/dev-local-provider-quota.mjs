@@ -2,6 +2,7 @@
 
 import { httpError, upstreamOf } from './dev-local-provider-util.mjs'
 import { readConfig } from './dev-local-provider-store.mjs'
+import { antigravityQuota } from './dev-local-antigravity.mjs'
 
 /**
  * 额度查询（与 shell/src/provider_quota.rs 同口径）。
@@ -14,6 +15,9 @@ function consoleUrlFor(baseURL) {
   if (lower.includes('opencode.ai')) return 'https://opencode.ai/console'
   if (lower.includes('commandcode.ai')) return 'https://commandcode.ai/studio'
   if (lower.includes('deepseek.com')) return 'https://platform.deepseek.com/top_up'
+  if (lower.includes('generativelanguage.googleapis.com')) return 'https://aistudio.google.com/apikey'
+  if (lower.includes('/local/gemini/v1') || lower.includes('gemini.google.com')) return 'https://gemini.google.com/app'
+  if (lower.includes('/local/antigravity/v1')) return 'https://antigravity.google'
   return ''
 }
 
@@ -126,6 +130,29 @@ export async function providerQuota(id) {
   const baseURL = upstreamOf(entry.options?.baseURL || '')
   const apiKey = entry.options?.apiKey || ''
   const lower = String(baseURL).toLowerCase()
+
+  if (lower.includes('/local/antigravity/v1')) {
+    try {
+      const quota = await antigravityQuota()
+      if (quota.remaining !== null) {
+        return {
+          ok: true,
+          kind: 'percent',
+          remaining: quota.remaining,
+          resetsAt: quota.reset,
+          consoleUrl: 'https://antigravity.google',
+        }
+      }
+    } catch {
+      /* 拿不到就走控制台提示 */
+    }
+    return {
+      ok: true,
+      kind: 'console',
+      consoleUrl: 'https://antigravity.google',
+      note: 'Antigravity 没返回额度信息，请到 Antigravity 查看',
+    }
+  }
 
   if (lower.includes('opencode.ai') && apiKey) {
     try {

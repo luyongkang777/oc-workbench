@@ -36,6 +36,22 @@ pub(crate) fn upsert_provider(
             &crate::remote_auth::remote_base(),
             &crate::maxi_auth::local_key(),
         )
+    } else if crate::gemini_web::is_local_url(&base_url) {
+        // Gemini 网页版通道同样是本机转发：端口每次随机、密钥每台机器不同。
+        crate::gemini_web::adopt_local(
+            &base_url,
+            crate::relay::port(),
+            &crate::remote_auth::remote_base(),
+            &crate::gemini_web::local_key(),
+        )
+    } else if crate::antigravity_auth::is_local_url(&base_url) {
+        // Antigravity 订阅通道：同样是本机转发地址 + 本机密钥。
+        crate::antigravity_auth::adopt_local(
+            &base_url,
+            crate::relay::port(),
+            &crate::remote_auth::remote_base(),
+            &crate::antigravity_auth::local_key(),
+        )
     } else {
         None
     };
@@ -94,11 +110,22 @@ pub(crate) fn upsert_provider(
                 .entry("name".to_string())
                 .or_insert_with(|| Value::String(key.to_string()));
         }
-        // 上下文以调用方给的为准（1M 的模型就写 1M），没给才不写 limit
+        // 上下文以调用方给的为准（1M 的模型就写 1M），没给才不写 limit。
+        // 输出为 0 时保留磁盘上已有的 output：账号同步的旧配置经常没带 output，
+        // 直接写成 {context} 会把本地已知的 262k 输出上限抹掉（用户会看到 128k/默认值）。
         if spec.context > 0 {
-            // output 未知（0）就不要写：写死 8192 会把 64k 输出的模型截断
-            let limit = if spec.output > 0 {
-                json!({ "context": spec.context, "output": spec.output })
+            let previous_output = fields
+                .get("limit")
+                .and_then(|limit| limit.get("output"))
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
+            let output = if spec.output > 0 {
+                spec.output
+            } else {
+                previous_output
+            };
+            let limit = if output > 0 {
+                json!({ "context": spec.context, "output": output })
             } else {
                 json!({ "context": spec.context })
             };

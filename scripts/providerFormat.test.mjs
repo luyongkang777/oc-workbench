@@ -11,6 +11,7 @@ import test from 'node:test'
 
 import {
   DEEPSEEK_BASE_URL,
+  GEMINI_BASE_URL,
   maskKey,
   mergeModelIds,
   modelDisplayName,
@@ -30,6 +31,10 @@ test('域名根自动补 /v1，已带版本段的不重复补', () => {
   assert.equal(normalizeBaseURL('https://x.com/openai'), 'https://x.com/openai/v1')
   // 版本段后面还带后缀（v1beta）
   assert.equal(normalizeBaseURL('https://x.com/v1beta'), 'https://x.com/v1beta')
+  // Gemini 的 OpenAI 兼容端点：版本段后还有 /openai，不能再补 /v1
+  assert.equal(normalizeBaseURL('https://generativelanguage.googleapis.com/v1beta/openai'), GEMINI_BASE_URL)
+  assert.equal(normalizeBaseURL(`${GEMINI_BASE_URL}/`), GEMINI_BASE_URL)
+  assert.equal(normalizeBaseURL(GEMINI_BASE_URL), GEMINI_BASE_URL)
   // 本地地址
   assert.equal(normalizeBaseURL('http://127.0.0.1:3425'), 'http://127.0.0.1:3425/v1')
 })

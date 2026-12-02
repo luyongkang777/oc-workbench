@@ -51,5 +51,6 @@ use crate::provider_quota_fetch::{is_commandcode, is_deepseek, micro_cents_to_us
         assert!(console_url("https://opencode.ai/zen/v1").contains("console"));
         assert!(console_url("https://api.commandcode.ai/provider/v1").contains("studio"));
         assert!(console_url("https://api.deepseek.com/v1").contains("top_up"));
+        assert!(console_url("https://generativelanguage.googleapis.com/v1beta/openai").contains("aistudio"));
     }
 
