@@ -21,8 +21,22 @@ const SERVICE: &str = "gemini";
 const ACCOUNT: &str = "antigravity";
 const KEYRING_PREFIX: &str = "go-keyring-base64:";
 const CLIENT_ID: &str = "1071006060591-tmhssin2h21lcre235vtolojh4g403ep.apps.googleusercontent.com";
-const CLIENT_SECRET: &str = "";
 const TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
+
+/// OAuth client secret 不写进仓库：运行时从环境变量读取。
+///
+/// 终端启动：`export OC_ANTIGRAVITY_CLIENT_SECRET=...`；
+/// 从 Finder / Dock 启动的 .app 不继承 shell 环境，可先执行
+/// `launchctl setenv OC_ANTIGRAVITY_CLIENT_SECRET ...` 再重启应用。
+fn client_secret() -> Result<String, String> {
+    std::env::var("OC_ANTIGRAVITY_CLIENT_SECRET")
+        .ok()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| {
+            "未设置 OC_ANTIGRAVITY_CLIENT_SECRET，无法刷新 Antigravity 登录态".to_string()
+        })
+}
 pub const HOST: &str = "https://daily-cloudcode-pa.googleapis.com";
 pub const UA: &str =
     "antigravity/cli/1.5.22 (aidev_client; os_type=darwin; arch=arm64; cl=1034017464; auth_method=consumer)";
@@ -150,6 +164,7 @@ fn refresh(token: &Token) -> Result<Token, String> {
     if token.refresh.is_empty() {
         return Err("Antigravity 登录态没有 refresh_token，请重新登录".to_string());
     }
+    let client_secret = client_secret()?;
     let agent = crate::fetch::agent(NET_TIMEOUT, Some(NET_TIMEOUT))?;
     let response = agent
         .post(TOKEN_URL)
@@ -158,7 +173,7 @@ fn refresh(token: &Token) -> Result<Token, String> {
             ("grant_type", "refresh_token"),
             ("refresh_token", token.refresh.as_str()),
             ("client_id", CLIENT_ID),
-            ("client_secret", CLIENT_SECRET),
+            ("client_secret", client_secret.as_str()),
         ])
         .map_err(|err| match err {
             ureq::Error::Status(code, _) => format!("刷新 Antigravity 登录态失败（HTTP {code}）"),

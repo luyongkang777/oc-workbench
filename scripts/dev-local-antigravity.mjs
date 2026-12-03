@@ -15,7 +15,8 @@ const HOST = 'https://daily-cloudcode-pa.googleapis.com'
 const UA =
   'antigravity/cli/1.5.22 (aidev_client; os_type=darwin; arch=arm64; cl=1034017464; auth_method=consumer)'
 const CLIENT_ID = '1071006060591-tmhssin2h21lcre235vtolojh4g403ep.apps.googleusercontent.com'
-const CLIENT_SECRET = ''
+// 不在仓库里保存 OAuth client secret；运行时从环境变量读取。
+const CLIENT_SECRET = process.env.OC_ANTIGRAVITY_CLIENT_SECRET || ''
 const KEYRING_PREFIX = 'go-keyring-base64:'
 const CONTEXT = 1_048_576
 const OUTPUT = 262_144
@@ -93,6 +94,9 @@ function readKeychain() {
 }
 
 async function refreshToken(token) {
+  if (!CLIENT_SECRET) {
+    throw new Error('未设置 OC_ANTIGRAVITY_CLIENT_SECRET，无法刷新 Antigravity 登录态')
+  }
   const res = await fetch('https://oauth2.googleapis.com/token', {
     method: 'POST',
     headers: { 'content-type': 'application/x-www-form-urlencoded' },
