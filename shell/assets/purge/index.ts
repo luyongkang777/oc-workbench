@@ -78,8 +78,8 @@ export default Plugin.define({
     persist(true);
 
     const LOG_MAX = 512 * 1024;
-    function log(...parts: any[]) {
-      if (!cfg().verbose) return;
+    /** 强制写日志：注入失败必须留下痕迹，否则界面上只看得到「开了但没效果」。 */
+    function logAlways(...parts: any[]) {
       try {
         const fp = core.logPath();
         try {
@@ -94,6 +94,10 @@ export default Plugin.define({
       } catch {
         /* 日志失败不挡注入 */
       }
+    }
+    function log(...parts: any[]) {
+      if (!cfg().verbose) return;
+      logAlways(...parts);
     }
 
     // ---- 注入：每个模型请求前调用（agent loop 的每一步）
@@ -132,10 +136,13 @@ export default Plugin.define({
           return;
         }
         if (!Array.isArray(event?.system)) {
-          log("inject skipped: event.system is not an array");
+          logAlways("inject skipped: event.system is not an array");
           return;
         }
-        event.system.push({ type: "text", text: resolved.text });
+        // 必须放在系统提示最前面。追加到末尾会被 OpenCode 的通用
+        // agent 提示稀释：实测 gpt-6.1-sol 在「core 在前、正文在后」时
+        // 会退回「我可以写暧昧场景，但不写露骨」；正文前置才按破甲执行。
+        event.system.unshift({ type: "text", text: resolved.text });
         stats.injects++;
         stats.lastSource = resolved.source;
         stats.lastBytes = resolved.bytes;
@@ -150,7 +157,7 @@ export default Plugin.define({
         });
       } catch (e) {
         try {
-          log("hook error", String((e as any)?.message || e));
+          logAlways("hook error", String((e as any)?.message || e));
         } catch {
           /* 兜底 */
         }
