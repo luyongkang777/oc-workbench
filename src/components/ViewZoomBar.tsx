@@ -1,3 +1,4 @@
+import { primaryModifier } from '../api/platform'
 import { zoomLabel, VIEW_ZOOM } from './viewZoom'
 
 type Props = {
@@ -26,7 +27,7 @@ export default function ViewZoomBar({ zoom, onZoomIn, onZoomOut, onReset, onFit 
         className="view-zoom-btn"
         onClick={onZoomOut}
         disabled={atMin}
-        title="缩小（Ctrl+-，也可在查看区按 Ctrl+滚轮）"
+        title={`缩小（${primaryModifier()}+-，也可在查看区按 ${primaryModifier()}+滚轮）`}
         aria-label="缩小"
       >
         −
@@ -35,7 +36,7 @@ export default function ViewZoomBar({ zoom, onZoomIn, onZoomOut, onReset, onFit 
         type="button"
         className={`view-zoom-value${zoom === VIEW_ZOOM.def ? '' : ' active'}`}
         onClick={onReset}
-        title="当前缩放，点击回到 100%（Ctrl+0）"
+        title={`当前缩放，点击回到 100%（${primaryModifier()}+0）`}
       >
         {zoomLabel(zoom)}
       </button>
@@ -44,7 +45,7 @@ export default function ViewZoomBar({ zoom, onZoomIn, onZoomOut, onReset, onFit 
         className="view-zoom-btn"
         onClick={onZoomIn}
         disabled={atMax}
-        title="放大（Ctrl+=，也可在查看区按 Ctrl+滚轮）"
+        title={`放大（${primaryModifier()}+=，也可在查看区按 ${primaryModifier()}+滚轮）`}
         aria-label="放大"
       >
         +

@@ -1,5 +1,6 @@
 import { useState, type RefObject } from 'react'
 import type { FileStat } from '../api/localfs'
+import { altModifier, primaryModifier } from '../api/platform'
 import { formatBytes } from './codeWindow'
 import ViewZoomBar from './ViewZoomBar'
 
@@ -97,7 +98,7 @@ export default function CodeToolbar({
             max={stat.lineCount}
             ref={jumpRef}
             placeholder="跳转到行"
-            title="Ctrl+G 聚焦"
+            title={`${primaryModifier()}+G 聚焦`}
             value={jumpText}
             onChange={(event) => setJumpText(event.target.value)}
             onKeyDown={(event) => {
@@ -110,7 +111,7 @@ export default function CodeToolbar({
             type="button"
             className="editor-jump-btn"
             onClick={submitJump}
-            title="跳转到指定行（回车 / Ctrl+G）"
+            title={`跳转到指定行（回车 / ${primaryModifier()}+G）`}
           >
             跳转
           </button>
@@ -125,8 +126,8 @@ export default function CodeToolbar({
           onClick={onWrap}
           title={
             wrap
-              ? '自动换行：长行折到容器宽度内（Alt+Z 或点击改回单行）'
-              : '单行显示：长行横向滚动（Alt+Z 或点击开启自动换行）'
+              ? `自动换行：长行折到容器宽度内（${altModifier()}+Z 或点击改回单行）`
+              : `单行显示：长行横向滚动（${altModifier()}+Z 或点击开启自动换行）`
           }
           aria-pressed={wrap}
         >
@@ -160,7 +161,7 @@ export default function CodeToolbar({
             className="editor-action primary"
             onClick={onSave}
             disabled={saving || !dirty}
-            title="保存（Ctrl+S）"
+            title={`保存（${primaryModifier()}+S）`}
           >
             {saving ? '保存中…' : '保存'}
           </button>
@@ -177,7 +178,7 @@ export default function CodeToolbar({
       ) : (
         <span
           className={`editor-edit-hint${canEdit ? '' : ' muted'}`}
-          title={editHint ?? '双击代码进入编辑（Ctrl+S 保存）'}
+          title={editHint ?? `双击代码进入编辑（${primaryModifier()}+S 保存）`}
         >
           {canEdit ? '双击编辑' : '只读'}
         </span>

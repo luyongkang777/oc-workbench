@@ -105,6 +105,8 @@ use tao::dpi::{LogicalSize, PhysicalPosition as TaoPosition, PhysicalSize as Tao
 use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoop};
 #[cfg(target_os = "macos")]
+use tao::platform::macos::WindowBuilderExtMacOS;
+#[cfg(target_os = "macos")]
 use tao::window::Fullscreen;
 use tao::window::{Window, WindowBuilder};
 #[cfg(windows)]
@@ -319,13 +321,27 @@ fn run() -> Result<(), String> {
     let initial_logical = initial.logical;
     let auto_logical = initial.auto;
 
-    // 自绘标题栏：去掉系统边框，最小化/最大化/关闭由前端顶栏画。
-    // tao 在 Windows 上会保留 WS_THICKFRAME，所以边缘拖拽改大小仍然可用。
+    // 窗口外壳分两套：
+    //   * Windows/Linux：自绘标题栏，去掉系统边框，最小化/最大化/关闭由前端顶栏画；
+    //     tao 在 Windows 上会保留 WS_THICKFRAME，边缘拖拽改大小仍然可用。
+    //   * macOS：保留系统 Titled 窗口，才有原生红黄绿交通灯、圆角和投影；
+    //     标题栏透明 + 内容延伸到标题栏下方，顶栏直接画在交通灯旁边，
+    //     不再用 Windows 那种右上角按钮。
     let mut window_builder = WindowBuilder::new()
         .with_title(APP_TITLE)
-        .with_decorations(false)
         .with_inner_size(TaoSize::new(initial.physical.0, initial.physical.1))
         .with_min_inner_size(LogicalSize::new(WINDOW_MIN_PX.0, WINDOW_MIN_PX.1));
+    #[cfg(not(target_os = "macos"))]
+    {
+        window_builder = window_builder.with_decorations(false);
+    }
+    #[cfg(target_os = "macos")]
+    {
+        window_builder = window_builder
+            .with_titlebar_transparent(true)
+            .with_fullsize_content_view(true)
+            .with_title_hidden(true);
+    }
     if let Some((x, y)) = initial.position {
         window_builder = window_builder.with_position(TaoPosition::new(x, y));
     }
@@ -601,7 +617,8 @@ fn run() -> Result<(), String> {
 
     // 上一次报给页面的最大化状态：只有变化时才 evaluate，避免 resize 期间刷屏。
     let mut last_maximized = false;
-    // 退出清理只做一次：CloseRequested / WinCmd::Close / ⌘W 与 ⌘Q（LoopDestroyed）都可能进来。
+    // 退出清理只做一次：⌘Q / 系统退出（LoopDestroyed）与 Windows 的关闭路径都可能进来。
+    // macOS 的「关闭窗口」只隐藏，不走这里。
     let mut cleaned_up = false;
     // Gemini 登录窗口：点「登录」时由事件循环创建，读 Cookie 时由主线程执行。
     let gemini_login: Rc<RefCell<Option<(Window, Rc<wry::WebView>)>>> =
@@ -629,16 +646,29 @@ fn run() -> Result<(), String> {
                     *gemini_login.borrow_mut() = None;
                     return;
                 }
-                // 关窗前把用户拖出来的尺寸写回设置，下次启动沿用。
-                if !cleaned_up {
-                    cleaned_up = true;
+                // macOS：红点 / ⌘W 只关闭窗口，进程留在 Dock，⌘Q 才真正退出。
+                // 因此这里只记尺寸并隐藏，不停隧道、也不标记 cleaned_up。
+                #[cfg(target_os = "macos")]
+                {
                     remember_window_size(&window, initial_logical, auto_logical);
-                    // 隧道子进程必须一起清掉：留着它会让服务器端口继续被占，
-                    // 下次启动的 ssh -R 必然失败（ExitOnForwardFailure），表现为一直离线。
-                    tunnel::stop();
+                    window.set_visible(false);
+                    append_log("[window] 关闭窗口：已隐藏，进程留在 Dock（⌘Q 退出）\n");
+                    *control_flow = ControlFlow::Wait;
+                    return;
                 }
-                *control_flow = ControlFlow::Exit;
-                return;
+                // 其它平台关闭即退出：把用户拖出来的尺寸写回设置，并停掉隧道。
+                #[cfg(not(target_os = "macos"))]
+                {
+                    if !cleaned_up {
+                        cleaned_up = true;
+                        remember_window_size(&window, initial_logical, auto_logical);
+                        // 隧道子进程必须一起清掉：留着它会让服务器端口继续被占，
+                        // 下次启动的 ssh -R 必然失败（ExitOnForwardFailure），表现为一直离线。
+                        tunnel::stop();
+                    }
+                    *control_flow = ControlFlow::Exit;
+                    return;
+                }
             }
             // macOS：最小化（⌘M）或隐藏（⌘H）后点 Dock 图标重新拉出窗口。
             // tao 的 applicationShouldHandleReopen 在无可见窗口时返回 NO，
@@ -738,13 +768,10 @@ fn run() -> Result<(), String> {
                                 *gemini_login.borrow_mut() = None;
                                 continue;
                             }
-                            if !cleaned_up {
-                                cleaned_up = true;
-                                remember_window_size(&window, initial_logical, auto_logical);
-                                tunnel::stop();
-                            }
-                            *control_flow = ControlFlow::Exit;
-                            return;
+                            // ⌘W 与红点一致：关闭窗口、进程留在 Dock；⌘Q 才退出。
+                            remember_window_size(&window, initial_logical, auto_logical);
+                            window.set_visible(false);
+                            append_log("[menu] ⌘W 关闭窗口：已隐藏，进程留在 Dock\n");
                         }
                         macos_menu::MacMenuAction::Reload => {
                             if login_focused {
@@ -808,13 +835,24 @@ fn run() -> Result<(), String> {
                             }
                         }
                         WinCmd::Close => {
-                            if !cleaned_up {
-                                cleaned_up = true;
+                            // 自绘按钮只存在于 Windows/Linux；macOS 不会走到这里，
+                            // 但远程页面仍可能发命令，按同一套平台规则处理。
+                            #[cfg(target_os = "macos")]
+                            {
                                 remember_window_size(&window, initial_logical, auto_logical);
-                                tunnel::stop();
+                                window.set_visible(false);
+                                append_log("[ipc] 关闭窗口：已隐藏，进程留在 Dock\n");
                             }
-                            *control_flow = ControlFlow::Exit;
-                            return;
+                            #[cfg(not(target_os = "macos"))]
+                            {
+                                if !cleaned_up {
+                                    cleaned_up = true;
+                                    remember_window_size(&window, initial_logical, auto_logical);
+                                    tunnel::stop();
+                                }
+                                *control_flow = ControlFlow::Exit;
+                                return;
+                            }
                         }
                     }
                 }
@@ -1242,7 +1280,7 @@ fn toggle_maximize(window: &Window) {
     }
 }
 
-/// 切换无边框全屏（macOS 上 tao 会临时补 Titled|Resizable 再调 toggleFullScreen，退出时还原）。
+/// 切换无边框全屏（macOS 上调 toggleFullScreen，退出时恢复窗口原来的 styleMask）。
 #[cfg(target_os = "macos")]
 fn toggle_fullscreen(window: &Window) {
     let next = if window.fullscreen().is_some() {

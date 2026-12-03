@@ -4,16 +4,11 @@
 //! WebView 自己处理的，而是 NSMenu 上的 key equivalent：NSApplication 先交给主菜单，
 //! 再由菜单项把 action 发给 first responder 或触发自定义事件。
 //!
-//! 无边框窗口（`with_decorations(false)`）在 tao 里对应的 NSWindowStyleMask 只有
-//! `Borderless | Resizable | Miniaturizable`——没有 `Titled` 和 `Closable`，也没有系统
-//! 标题栏按钮。因此窗口类菜单项**不能**直接用 `PredefinedMenuItem`：
-//!   * `PredefinedMenuItem::minimize` 发 `performMiniaturize:`，无系统按钮时可能无效；
-//!   * `PredefinedMenuItem::maximize` 发 `performZoom:`，无 `Titled` 时不生效；
-//!   * `PredefinedMenuItem::fullscreen` 发 `toggleFullScreen:`，无 `Titled` 时不生效；
-//!   * `PredefinedMenuItem::close_window` 发 `performClose:`，无 `Closable` 时会被灰掉。
-//!
-//! 正确做法是把这几项建成自定义 `MenuItem`，经 `MenuEvent` 唤醒主事件循环，再调
-//! `tao::window::Window` 的对应方法（tao 内部已为无边框窗口做了 styleMask/frame 适配）。
+//! macOS 窗口现在保留系统 Titled 样式（标题栏透明 + 内容延伸），原生交通灯负责
+//! 最小化 / 全屏 / 关闭。菜单项仍然用自定义 `MenuItem`：关闭窗口前要保存尺寸，
+//! 最小化/最大化也要走同一套 `tao::window::Window` 调用，避免菜单和外壳各走一条
+//! 路径导致状态不一致。macOS 的「关闭窗口」（红点 / ⌘W）只隐藏窗口，进程留在
+//! Dock；只有 ⌘Q 才退出并停掉 SSH 隧道。动作经 `MenuEvent` 唤醒主事件循环后执行。
 //!
 //! 同时注意**不要**把前端自己管理的快捷键绑进 NSMenu，否则事件在到 WKWebView 前就被吃掉：
 //!   * `⌘=` / `⌘-` / `⌘0`：前端 `useViewZoom` / `useUiLayout` 分区缩放与重置布局；

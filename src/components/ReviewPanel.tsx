@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { altModifier } from '../api/platform'
 import { fetchDiff, fetchStatus, type FileDiff, type FileStatus } from '../api/vcs'
 import DiffBody from './DiffBody'
 import { readWrapPref, writeWrapPref } from './wrapPrefs'
@@ -148,7 +149,7 @@ export default function ReviewPanel({ root, connected }: Props) {
           type="button"
           className={`review-refresh${wrap ? ' active' : ''}`}
           onClick={toggleWrap}
-          title={wrap ? '长行折行显示（Alt+Z）' : '长行横向滚动（Alt+Z）'}
+          title={wrap ? `长行折行显示（${altModifier()}+Z）` : `长行横向滚动（${altModifier()}+Z）`}
           aria-pressed={wrap}
         >
           换行

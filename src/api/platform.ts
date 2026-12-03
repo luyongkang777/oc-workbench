@@ -34,6 +34,24 @@ export function currentPlatform(): Platform {
   return 'unknown'
 }
 
+/**
+ * 界面上显示「主修饰键」的写法：macOS 用 ⌘，其它平台用 Ctrl。
+ *
+ * 只负责文案，不参与按键判定——键盘处理本来就已经同时接受 ctrlKey / metaKey。
+ * 顶栏、代码工具栏的快捷键提示应该走这里，别再写死 Ctrl。
+ */
+export function primaryModifier(platform: Platform = currentPlatform()): string {
+  return platform === 'mac' ? '⌘' : 'Ctrl'
+}
+
+/**
+ * 副修饰键的写法：macOS 的 Option 键显示为 ⌥，其它平台仍是 Alt。
+ * 同样只服务文案，Alt+Z / ⌥Z 这类提示不要写死。
+ */
+export function altModifier(platform: Platform = currentPlatform()): string {
+  return platform === 'mac' ? '⌥' : 'Alt'
+}
+
 /** 终端里跑一条命令要用的可执行文件与参数。 */
 export type TerminalSpec = {
   command: string

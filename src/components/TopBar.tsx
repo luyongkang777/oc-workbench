@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import type { MouseEvent as ReactMouseEvent } from 'react'
+import { primaryModifier } from '../api/platform'
 import BalanceChip from './BalanceChip'
 import { Icon } from './Icon'
 import ProjectTabs from './ProjectTabs'
@@ -77,8 +78,8 @@ export default function TopBar(props: TopBarProps) {
           type="button"
           className={`topbar-iconbtn topbar-theme${props.themePref === 'system' ? ' auto' : ''}`}
           onClick={props.onCycleTheme}
-          title={`${themeTitle(props.themePref, props.theme)}（Ctrl+Shift+L）`}
-          aria-label="切换主题（跟随系统 / 暗色 / 浅白，Ctrl+Shift+L）"
+          title={`${themeTitle(props.themePref, props.theme)}（${primaryModifier()}+Shift+L）`}
+          aria-label={`切换主题（跟随系统 / 暗色 / 浅白，${primaryModifier()}+Shift+L）`}
         >
           <Icon name={themeIcon(props.themePref, props.theme)} size={16} />
         </button>

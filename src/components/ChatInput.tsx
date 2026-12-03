@@ -13,6 +13,7 @@ import {
   shouldResetHits,
   type MentionHit,
 } from './fileMention'
+import { primaryModifier } from '../api/platform'
 import { isMobileViewport, MOBILE_MAX_HEIGHT, MOBILE_MAX_WIDTH } from '../hooks/useMobileLayout'
 import { Icon } from './Icon'
 import { isCompositionKey } from './imeComposition'
@@ -680,7 +681,7 @@ export default function ChatInput({
                   type="button"
                   className="chat-send ghost"
                   onClick={onBackground}
-                  title="把正在跑的命令挪到后台，立刻解锁继续输入（Ctrl+B）"
+                  title={`把正在跑的命令挪到后台，立刻解锁继续输入（${primaryModifier()}+B）`}
                 >
                   后台
                 </button>

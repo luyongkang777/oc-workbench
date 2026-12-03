@@ -17,7 +17,7 @@
 | S4 | 单实例分平台（Unix socket） | ✅ | `77e380f` | mac CI 编译通过，运行需真机 |
 | S5 | `.app` 打包 + Release | ✅ 打包部分 | `3d27ee9` | mac CI 出包，真机安装需验证 |
 | S5b | 自动更新链路（zip 替换 .app） | ⬜ | — | 需 mac 真机 |
-| S7b | 窗口标题栏 / Dock 行为 | ⬜ | — | 需 mac 真机 |
+| S7b | 窗口标题栏 / Dock 行为 | ✅ 代码完成 | — | cargo check + 801 单测；外观需真机确认 |
 
 ## macOS CI 实测记录（2026-12-01）
 
@@ -101,12 +101,23 @@ Windows 是命名互斥体 + 进程枚举。mac 方案：
 
 ### S7b 窗口
 
-`main.rs` 现在 `with_decorations(false)` 自绘标题栏，拖动走 `window.drag_window()`
-（tao 跨平台 API，mac 可用）。需要真机确认：
+已改为按平台分叉：
 
-- 三个按钮在 mac 上是否可见可用
-- 拖动是否生效
-- 是否需要改成系统 traffic lights（`with_titlebar_transparent`）
+- **Windows / Linux**：仍用 `with_decorations(false)` 自绘标题栏，右上角三个按钮；
+- **macOS**：保留系统 `Titled` 窗口，设置 `with_titlebar_transparent(true)`、
+  `with_fullsize_content_view(true)`、`with_title_hidden(true)`，由 AppKit 画左上角
+  红黄绿交通灯，同时保留原生圆角、投影和全屏行为；
+- 前端通过根节点 `data-platform='mac'` + `data-shell='1'` 给交通灯让出 80px，
+  并隐藏自绘的右上角按钮；字体切到 SF Pro / 苹方；
+- 拖动仍走 `window.drag_window()`，双击顶栏仍由前端切最大化；
+- 滚动条不再接管 macOS：`:root:not([data-platform='mac'])` 才画 12px 自绘条，
+  mac 保留系统悬浮滚动条；
+- 界面快捷键提示统一走 `primaryModifier()` / `altModifier()`：mac 显示 ⌘ / ⌥；
+- 关闭语义按平台分叉：macOS 红点与 ⌘W 只隐藏窗口，进程留在 Dock，点 Dock 还原；
+  ⌘Q 才退出并停掉 SSH 隧道。Windows / Linux 仍是关闭即退出。
+
+还需真机确认：交通灯与 38px 顶栏的垂直对齐、透明标题栏下的拖动/双击是否与
+原生标题栏冲突、全屏进出后的布局，以及红点隐藏后点 Dock 能否稳定还原。
 
 ## 验证清单（mac 真机）
 

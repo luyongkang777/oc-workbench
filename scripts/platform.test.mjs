@@ -2,7 +2,12 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { detectPlatform, terminalSpec } from '../src/api/platform.ts'
+import {
+  altModifier,
+  detectPlatform,
+  primaryModifier,
+  terminalSpec,
+} from '../src/api/platform.ts'
 
 test('从 UA 认出三个平台', () => {
   assert.equal(
@@ -42,6 +47,18 @@ test('终端命令按平台换 shell', () => {
     command: '/bin/sh',
     args: ['-lc', 'ls'],
   })
+})
+
+test('快捷键提示按平台写：mac 用 ⌘ / ⌥，其它用 Ctrl / Alt', () => {
+  assert.equal(primaryModifier('mac'), '⌘')
+  assert.equal(primaryModifier('windows'), 'Ctrl')
+  assert.equal(primaryModifier('linux'), 'Ctrl')
+  assert.equal(primaryModifier('unknown'), 'Ctrl')
+
+  assert.equal(altModifier('mac'), '⌥')
+  assert.equal(altModifier('windows'), 'Alt')
+  assert.equal(altModifier('linux'), 'Alt')
+  assert.equal(altModifier('unknown'), 'Alt')
 })
 
 test('Mac 的 UA 不能误判成 Linux', () => {

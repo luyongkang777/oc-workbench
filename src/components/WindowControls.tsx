@@ -4,10 +4,13 @@ import { currentPlatform } from '../api/platform'
 import { hasWindowControls, onWindowMaximized, sendWindowCommand } from '../api/window'
 
 /**
- * 自绘窗口按钮（最小化 / 最大化 / 关闭）。
+ * 自绘窗口按钮（最小化 / 最大化 / 关闭），只用于 Windows/Linux 的无边框窗口。
  *
  * 窗口已经去掉系统边框（`with_decorations(false)`），这里就是唯一的关闭入口，
  * 所以放在顶栏最右、紧贴「已连接」后面，高度撑满顶栏（Windows 习惯的点击区）。
+ *
+ * macOS 保留系统 Titled 窗口，红黄绿交通灯由 AppKit 画在左上角；
+ * 再画一套右上角按钮就等于把 Windows 标题栏搬过去，所以直接不渲染。
  *
  * 最大化状态由外壳在 resize 时推过来，不能只看自己上一次点了什么：
  * 用户可能用 Win+↑、双击标题栏、快捷键或系统菜单改变窗口状态。
@@ -19,18 +22,11 @@ export default function WindowControls() {
 
   // 浏览器里（dev / 手机 / 远程网页）没有外壳 IPC，这三个按钮点了只会没反应，
   // 不渲染比画出来更诚实。桌面 exe 拖窄到手机宽度时仍然保留——那是唯一的关闭入口。
-  if (!hasWindowControls()) return null
+  if (!hasWindowControls() || currentPlatform() === 'mac') return null
 
-  const isMac = currentPlatform() === 'mac'
-  const minTitle = isMac ? '最小化（⌘M）' : '最小化'
-  const maxTitle = maximized
-    ? isMac
-      ? '向下还原（⌃⌘M）'
-      : '向下还原'
-    : isMac
-      ? '最大化（⌃⌘M）'
-      : '最大化'
-  const closeTitle = isMac ? '关闭（⌘W）' : '关闭'
+  const minTitle = '最小化'
+  const maxTitle = maximized ? '向下还原' : '最大化'
+  const closeTitle = '关闭'
 
   return (
     <div className="win-controls" data-win-controls>

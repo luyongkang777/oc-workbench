@@ -20,7 +20,9 @@ import Terminal from './Terminal'
 import TopBar from './TopBar'
 import WelcomePane from './WelcomePane'
 import { isRemoteHost } from '../api/auth'
+import { currentPlatform } from '../api/platform'
 import { coverageText } from '../api/rules'
+import { hasWindowControls } from '../api/window'
 import { useProviderPanel } from '../hooks/useProviderPanel'
 import { useProviderSync } from '../hooks/useProviderSync'
 import { getWorkBuddyBilling } from '../api/workbuddy'
@@ -138,8 +140,20 @@ export default function AppShell() {
     return () => window.clearTimeout(timer)
   }, [])
 
+  // 平台落到根节点上，样式才敢按平台分支：
+  //   * data-platform：字体等纯外观（浏览器里也按当前系统走）；
+  //   * data-shell：桌面外壳才有的东西（macOS 窗口左上角要留出原生交通灯的位置，
+  //     dev 浏览器里没有交通灯，不能跟着留白）。
+  const platform = currentPlatform()
+  const desktopShell = hasWindowControls()
+
   return (
-    <div className="app" data-mobile={mobile ? '1' : undefined}>
+    <div
+      className="app"
+      data-mobile={mobile ? '1' : undefined}
+      data-platform={platform}
+      data-shell={desktopShell ? '1' : undefined}
+    >
       <IconDefs />
       {/* 同账号下在线的电脑：直接顶在最上面，方便来回切（只有一台时自己会隐藏） */}
       <DeviceStrip />
