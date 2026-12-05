@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { MOBILE_MAX_WIDTH, isMobileWidth, normalizePane } from '../src/hooks/useMobileLayout.ts'
+import { MOBILE_MAX_WIDTH, isMobileWidth, isMobileViewport, normalizePane } from '../src/hooks/useMobileLayout.ts'
 
 test('手机宽度阈值：800 及以下算手机', () => {
   assert.equal(MOBILE_MAX_WIDTH, 800)
@@ -39,4 +39,21 @@ test('未知 pane 值回落到聊天（手机主用途）', () => {
   assert.equal(normalizePane('files'), 'files')
   assert.equal(normalizePane('editor'), 'editor')
   assert.equal(normalizePane('chat'), 'chat')
+})
+
+test('移动浏览器内容撑大 innerWidth 后仍按可见宽度进入单列', () => {
+  const oldWindow = Object.getOwnPropertyDescriptor(globalThis, 'window')
+  const oldDocument = Object.getOwnPropertyDescriptor(globalThis, 'document')
+  try {
+    Object.defineProperty(globalThis, 'window', { configurable: true, value: { innerWidth: 940, innerHeight: 844 } })
+    Object.defineProperty(globalThis, 'document', { configurable: true, value: { documentElement: { clientWidth: 390, clientHeight: 844 } } })
+    assert.equal(isMobileViewport(), true)
+    globalThis.document.documentElement.clientWidth = 1280
+    assert.equal(isMobileViewport(), false)
+  } finally {
+    if (oldWindow) Object.defineProperty(globalThis, 'window', oldWindow)
+    else delete globalThis.window
+    if (oldDocument) Object.defineProperty(globalThis, 'document', oldDocument)
+    else delete globalThis.document
+  }
 })

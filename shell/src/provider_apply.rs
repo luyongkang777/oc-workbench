@@ -46,6 +46,7 @@ pub(crate) fn export_json() -> Value {
                                 "name": item.get("name").and_then(Value::as_str).unwrap_or(key),
                                 "context": context,
                                 "output": output,
+                                "fast": crate::provider_store::is_fast_variant(item),
                             })
                         })
                         .collect()

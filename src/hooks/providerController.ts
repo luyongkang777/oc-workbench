@@ -42,5 +42,7 @@ export type ProviderController = {
   selectAll: (checked: boolean) => void
   /** 改某个模型的上下文 / 输出上限 */
   limit: (modelId: string, field: 'context' | 'output', raw: string) => void
+  /** 开启 / 关闭某条模型的 Fast 档位 */
+  fast: (modelId: string, on: boolean) => void
   normalizedBase: string
 }

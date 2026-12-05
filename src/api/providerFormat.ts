@@ -39,6 +39,9 @@ export type ModelOption = {
   context: number
   /** 单次输出上限（token）；0 表示上游没给 */
   output: number
+  /** 上限依据；目录值是公开规格参考，不代表中转站账户的实际配额。 */
+  contextSource?: 'api' | 'catalog' | 'config' | 'manual'
+  outputSource?: 'api' | 'catalog' | 'config' | 'manual'
   /**
    * 上游声明这条模型免费（输入输出价格都是 0）。
    *
@@ -48,6 +51,14 @@ export type ModelOption = {
   free?: boolean
   /** 上游给的模型类型（`chat` / `image` / `realtime` / `decision`）；缺省按 chat 处理。 */
   type?: string
+  /**
+   * 是否为这条模型启用 Fast 服务档位（`service_tier: "fast"`）。
+   *
+   * 这是工作台自己的开关，不是上游 `/models` 的字段：保存时会写成
+   * `models.<id>.variants.fast = { service_tier: "fast" }`，opencode 发请求时
+   * 把它注入请求体。中转站支持 Fast 时能明显更快，不支持时上游会忽略或报错。
+   */
+  fast?: boolean
 }
 
 /** 校验结果：ok=false 时 `error` 是一句能直接显示给用户的话。 */

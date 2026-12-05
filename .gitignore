@@ -16,3 +16,6 @@ v2ray-配置/
 
 # 网关本地构建产物（部署用 Linux 二进制，别把 Windows exe 提交进来）
 remote-gateway/ocw-gateway.exe
+
+# 本机探测脚本和原始响应可能含凭据
+/reverse/ddfv-gateway/

@@ -1,9 +1,11 @@
-import { effectiveContext, effectiveOutput } from './providerForm'
+import { effectiveContext } from './providerForm'
 import type { ProviderController } from '../hooks/useProviderPanel'
 
 type Props = {
   controller: ProviderController
 }
+
+const sourceName = { api: '接口返回', catalog: '目录参考', config: '已保存', manual: '手动设置' }
 
 /** 模型清单：勾选 + 上下文/输出可编辑（单独成文件，保持面板主体 ≤300 行）。 */
 export default function ProviderModelList({ controller }: Props) {
@@ -48,27 +50,41 @@ export default function ProviderModelList({ controller }: Props) {
                             </span>
                           </label>
                           <label className="provider-model-limit" title="上下文长度（token）">
-                            <span>上下文</span>
+                            <span>上下文{model.contextSource ? `（${sourceName[model.contextSource]}）` : ''}</span>
                             <input
                               className="provider-input provider-limit-input"
                               inputMode="numeric"
-                              value={String(effectiveContext(model))}
+                              placeholder="未提供"
+                              value={effectiveContext(model) > 0 ? String(effectiveContext(model)) : ''}
                               onChange={(event) =>
                                 controller.limit(model.id, 'context', event.target.value)
                               }
                             />
                           </label>
                           <label className="provider-model-limit" title="单次输出上限（token）">
-                            <span>输出</span>
+                            <span>输出{model.outputSource ? `（${sourceName[model.outputSource]}）` : ''}</span>
                             <input
                               className="provider-input provider-limit-input"
                               inputMode="numeric"
-                              placeholder="默认"
+                              placeholder="未提供"
                               value={model.output > 0 ? String(model.output) : ''}
                               onChange={(event) =>
                                 controller.limit(model.id, 'output', event.target.value)
                               }
                             />
+                          </label>
+                          <label
+                            className="provider-model-limit provider-model-fast"
+                            title="Fast 服务档位：请求带 service_tier=fast，中转站支持时明显更快"
+                          >
+                            <input
+                              type="checkbox"
+                              checked={Boolean(model.fast)}
+                              onChange={(event) =>
+                                controller.fast(model.id, event.target.checked)
+                              }
+                            />
+                            <span>快速</span>
                           </label>
                         </div>
                       ))}

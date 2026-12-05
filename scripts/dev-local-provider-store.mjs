@@ -46,6 +46,67 @@ export function maskKey(key) {
   return `${text.slice(0, 4)}…${text.slice(-4)}`
 }
 
+/** 单个 `variants.fast` 槽位是不是工作台写的 Fast 档位（与 Rust 侧同口径）。 */
+export function isFastSlot(slot) {
+  if (!slot || typeof slot !== 'object') return false
+  const tier =
+    slot.service_tier ??
+    slot.body?.service_tier ??
+    slot.settings?.serviceTier
+  return tier === 'fast'
+}
+
+export function isFastModel(item) {
+  return isFastSlot(item?.variants?.fast)
+}
+
+export function updateFast(model, id, enabled) {
+  if (typeof enabled !== 'boolean' || (!enabled && !isFastModel(model))) return
+  const variants = structuredClone(model.variants ?? {})
+  const slot = variants.fast ?? {}
+  if (typeof variants !== 'object' || Array.isArray(variants) || typeof slot !== 'object' || Array.isArray(slot)) {
+    throw httpError(400, '模型 variants 或 variants.fast 不是对象')
+  }
+  if (enabled) {
+    // 显式 variants 会替代自定义 GPT 的隐式三档。
+    if (Object.keys(variants).every((key) => key === 'fast') && /(?:^|[/:])gpt-[^/:]*$/i.test(id)) {
+      for (const effort of ['low', 'medium', 'high']) variants[effort] = { reasoningEffort: effort }
+    }
+    if (/(?:^|[/:])gpt-[^/:]*$/i.test(id)) {
+      for (const effort of ['low', 'medium', 'high', 'xhigh', 'max']) {
+        variants[effort] ??= { reasoningEffort: effort }
+      }
+    }
+    if (!isFastSlot(slot)) slot.service_tier = 'fast'
+    variants.fast = slot
+    for (const effort of ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra']) {
+      const base = variants[effort]
+      if (!base || typeof base !== 'object' || Array.isArray(base)) continue
+      // 只叠加速度字段；fast 槽位中的思考参数不能覆盖所选档位。
+      const combined = structuredClone(base)
+      if (slot.service_tier !== undefined) combined.service_tier = slot.service_tier
+      for (const key of ['body', 'settings']) {
+        const tierKey = key === 'body' ? 'service_tier' : 'serviceTier'
+        if (slot[key]?.[tierKey] !== undefined) {
+          combined[key] = { ...base[key], [tierKey]: slot[key][tierKey] }
+        }
+      }
+      // 此命名空间归工作台管理，每次从当前基础档位重建；手写 high-fast 原样保留。
+      variants[`workbench-fast-${effort}`] = combined
+    }
+  } else {
+    if (slot.service_tier === 'fast') delete slot.service_tier
+    for (const [parent, key] of [['body', 'service_tier'], ['settings', 'serviceTier']]) {
+      if (slot[parent]?.[key] !== 'fast') continue
+      delete slot[parent][key]
+      if (!Object.keys(slot[parent]).length) delete slot[parent]
+    }
+    if (!Object.keys(slot).length) delete variants.fast
+  }
+  if (Object.keys(variants).length) model.variants = variants
+  else delete model.variants
+}
+
 function providerView(id, value) {
   const options = (value && value.options) || {}
   const models = (value && value.models) || {}
@@ -63,6 +124,7 @@ function providerView(id, value) {
       name: models[key]?.name || key,
       context: Number(models[key]?.limit?.context) || 0,
       output: Number(models[key]?.limit?.output) || 0,
+      fast: isFastModel(models[key]),
     })),
   }
 }
@@ -207,6 +269,7 @@ export function upsertProvider(config, { id, name, baseURL, apiKey, models }) {
     const context = Number(item?.context) || 0
     const output = Number(item?.output) || 0
     const next = { ...kept, name }
+    updateFast(next, key, item?.fast)
     // 上下文以界面/上游给的为准；没给就保留旧值（没有就不写 limit）。
     // 输出为 0 时保留旧 output：账号同步的旧配置常没带 output，不能把已知上限抹掉。
     if (context > 0) {

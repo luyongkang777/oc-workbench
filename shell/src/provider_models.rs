@@ -156,20 +156,17 @@ fn model_value(item: &Value) -> Value {
         .unwrap_or(&id)
         .to_string();
     let limit = item.get("limit");
-    let context = limit
-        .and_then(|value| value.get("context"))
-        .and_then(Value::as_u64)
-        .or_else(|| item.get("context_length").and_then(Value::as_u64))
-        .or_else(|| item.get("context_window").and_then(Value::as_u64))
-        // 本机转发（Antigravity/Gemini 网页版）直接给顶层 context/output
-        .or_else(|| item.get("context").and_then(Value::as_u64))
-        .unwrap_or(0);
-    let output = limit
-        .and_then(|value| value.get("output"))
-        .and_then(Value::as_u64)
-        .or_else(|| item.get("max_output_tokens").and_then(Value::as_u64))
-        .or_else(|| item.get("output").and_then(Value::as_u64))
-        .unwrap_or(0);
+    let context = token_limit(&[
+        limit.and_then(|v| v.get("context")), item.get("context_length"),
+        item.get("context_window"), item.get("context"), item.get("max_context_length"),
+        item.get("max_model_len"), item.get("context_window_size"),
+        item.get("inputTokenLimit"), item.get("max_input_tokens"),
+    ]);
+    let output = token_limit(&[
+        limit.and_then(|v| v.get("output")), item.get("max_output_tokens"),
+        item.get("output"), item.get("outputTokenLimit"), item.get("max_completion_tokens"),
+        item.get("top_provider").and_then(|v| v.get("max_completion_tokens")),
+    ]);
     let kind = item
         .get("type")
         .and_then(Value::as_str)
@@ -213,6 +210,14 @@ fn is_free(item: &Value) -> bool {
         (Some(input), Some(output)) => input == 0.0 && output == 0.0,
         _ => false,
     }
+}
+
+/// 数字字符串与数值同口径；零值不能阻挡后续有效字段。
+fn token_limit(values: &[Option<&Value>]) -> u64 {
+    values.iter().flatten().find_map(|value| {
+        let number = value.as_u64().or_else(|| value.as_str()?.parse::<u64>().ok())?;
+        (number > 0 && number <= 100_000_000).then_some(number)
+    }).unwrap_or(0)
 }
 
 /// 从磁盘读回某个 provider 的真实 key（只给同一个 id 用）。
@@ -307,5 +312,20 @@ mod tests {
     fn truncate_flattens_newlines() {
         assert_eq!(truncate("a\nb", 10), "a b");
         assert_eq!(truncate("abcdefgh", 4), "abcd…");
+    }
+
+    #[test]
+    fn reads_string_limits_and_alternate_fields() {
+        let payload = json!({"data": [
+            {"id": "a", "limit": {"context": 0}, "max_model_len": "1000000",
+             "top_provider": {"max_completion_tokens": "65536"}},
+            {"id": "b", "context_length": -1, "max_context_length": 204800,
+             "outputTokenLimit": "131072"}
+        ]});
+        let models = collect_models(&payload);
+        assert_eq!(models[0]["context"], 1_000_000);
+        assert_eq!(models[0]["output"], 65_536);
+        assert_eq!(models[1]["context"], 204_800);
+        assert_eq!(models[1]["output"], 131_072);
     }
 }

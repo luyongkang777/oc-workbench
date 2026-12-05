@@ -4,6 +4,7 @@ import { listSessions, type SessionInfo } from '../api/chat'
 import { runningDirectories, sameSet, type SessionLike } from '../components/projectStatus.ts'
 import { isRemoteHost } from '../api/auth'
 import { onPageFocus, pollInterval } from '../api/visibility'
+import { publishTaskActivity } from '../api/taskAlerts'
 
 /**
  * 轮询间隔。
@@ -98,6 +99,7 @@ export function useSessionLights(connected: boolean, projectCount: number): Sess
         const next = new Map<string, LiveSession>()
         for (const session of sessions) {
           if (!session.id) continue
+          publishTaskActivity({ session })
           next.set(session.id, {
             id: session.id,
             title: session.title,

@@ -21,7 +21,8 @@ import {
  *   * 上游 `/models` 给了就用上游的（Command Code 的 `context_length`、
  *     zen 的 `limit.context`、DeepSeek 的 `context_window`）；
  *   * 用户可以改，改完保存会写进 `opencode.json` 的 `models.<id>.limit`；
- *   * 没给的才退回保守默认值（128k / 8k）——**不要把 1M 的模型写成 128k**。
+  *   * 没给的用公开目录精确匹配；仍未知则留空，不伪造上限。
+ *   * 部分中转站的 `/models` 完全不带上下文；由 API 层用公开目录精确匹配。
  *
  * 预设数据、地址反查在 `providerPresetsData.ts`（这里只保留表单逻辑，避免破 300 行墙）。
  */
@@ -67,9 +68,35 @@ export const EMPTY_FORM: FormState = {
   filter: '',
 }
 
-/** 上游没给上限时的保守默认值。 */
-export const DEFAULT_CONTEXT = 128_000
+/** 未知值不写入上限；保留旧常量名供调用方使用。 */
+export const DEFAULT_CONTEXT = 0
 export const DEFAULT_OUTPUT = 8_192
+
+/** 现代 GPT 模型的常见上下文（中转站 `/models` 不报时的兜底）。 */
+export const LONG_CONTEXT = 1_000_000
+
+/**
+ * GPT 模型的已知上下文兜底。
+ *
+ * 背景：`api.xingrenserver.top` 这类中转站的 `/models` 只有 id/display_name，
+ * 不带 `limit.context`。以前一律回 128k，界面上 1M 的模型全被写成 128k。
+ * 这里只对「能确认是长上下文」的 GPT 家族给值，其余仍回 0（交给默认值）：
+ *   * gpt-6.1-sol：上游实际是 500k（群公告「除了 6.1sol 是 500k」）；
+ *   * gpt-5.5 / 5.6 / 6.x 及更高：按 1M 兜底。
+ *
+ * 注意：这是**建议值**，不是硬覆盖：
+ *   * 上游 `/models` 明确给了 `limit.context` 时永远以上游为准；
+ *   * 没有上游数据时保留配置或表单里所有正值，包括 128k。
+ */
+export function inferContext(modelId: string): number {
+  const text = (modelId ?? '').trim().toLowerCase()
+  if (!text) return 0
+  if (/(^|[/:])gpt-6\.1-sol(?:[.-]|$)/.test(text)) return 500_000
+  if (/(^|[/:])gpt-(?:5\.[5-9]|6(?:\.\d+)?|[7-9])(?:[.-]|$)/.test(text)) {
+    return LONG_CONTEXT
+  }
+  return 0
+}
 
 /** 预设 → 空表单（只填 id / 名称 / 地址 / key / 过滤模式）。 */
 export function presetForm(preset: ProviderPreset): FormState {
@@ -95,6 +122,7 @@ export type ProviderModelLike = {
   name?: string
   context?: number
   output?: number
+  fast?: boolean
 }
 
 /** 从配置里读出来的一条 provider → 表单（key 填掩码，用户不动就沿用磁盘上的真 key）。 */
@@ -117,6 +145,9 @@ export function formFromProvider(info: ProviderLike): FormState {
       name: model.name || model.id,
       context: model.context || 0,
       output: model.output || 0,
+      contextSource: model.context ? 'config' : undefined,
+      outputSource: model.output ? 'config' : undefined,
+      fast: Boolean(model.fast),
     })),
     picked: info.models.map((model) => model.id),
     // 重新打开免费池条目时要继续只显示免费模型——按地址认，不依赖 id 命名
@@ -198,14 +229,30 @@ export function updateModelLimit(
   return {
     ...form,
     models: form.models.map((model) =>
-      model.id === modelId ? { ...model, [field]: safe } : model,
+      model.id === modelId ? { ...model, [field]: safe, [`${field}Source`]: safe ? 'manual' : undefined } : model,
     ),
   }
 }
 
-/** 一条模型的最终上下文：上游/用户给的优先，没有才回默认值。 */
+/**
+ * 开启 / 关闭某条模型的 Fast 服务档位。
+ *
+ * 保存时会写成 `variants.fast = { service_tier: "fast" }`；关掉时只删这一个
+ * 档位，不碰用户手写的 low/high/max 或其它 variants。
+ */
+export function updateModelFast(form: FormState, modelId: string, fast: boolean): FormState {
+  return {
+    ...form,
+    models: form.models.map((model) =>
+      model.id === modelId ? { ...model, fast } : model,
+    ),
+  }
+}
+
+/** 一条模型的最终上下文：只使用有依据的值，不按家族猜测。 */
 export function effectiveContext(model: ModelOption): number {
-  return model.context > 0 ? model.context : DEFAULT_CONTEXT
+  if (model.context > 0) return model.context
+  return DEFAULT_CONTEXT
 }
 
 /**
@@ -250,10 +297,15 @@ export function applyRemoteModels(form: FormState, remote: ModelOption[]): FormS
       // 结果上游改名后界面一辈子显示旧名（实测确认）。
       // 上游没给 name 时才退回旧名，最后才按 id 拆词。
       name: item.name || existing?.name || prettyModelName(item.id),
-      context: item.context || existing?.context || 0,
+      // 新元数据优先，无法获取时保留已有配置。
+      context: item.context > 0 ? item.context : existing?.context || 0,
       output: item.output || existing?.output || 0,
+      contextSource: item.context > 0 ? item.contextSource || 'api' : existing?.contextSource,
+      outputSource: item.output > 0 ? item.outputSource || 'api' : existing?.outputSource,
       free: item.free,
       type: item.type,
+      // 上游 `/models` 不报 Fast；重新拉取时保留用户在这条上的开关
+      fast: item.fast ?? existing?.fast ?? false,
     })
   }
   // 并集是给「远端漏报某些模型」的中转站用的；但**过滤模式下不能并旧清单**——
@@ -282,7 +334,7 @@ export function applyRemoteModels(form: FormState, remote: ModelOption[]): FormS
 export function toSaveModels(
   form: FormState,
   providerName: string,
-): Array<{ id: string; name: string; context: number; output: number }> {
+): Array<{ id: string; name: string; context: number; output: number; fast: boolean }> {
   const name = providerName.trim() || form.name.trim() || form.id.trim()
   return form.models
     .filter((model) => form.picked.includes(model.id))
@@ -292,5 +344,6 @@ export function toSaveModels(
       name: modelDisplayName(model.name || model.id, name),
       context: effectiveContext(model),
       output: effectiveOutput(model),
+      fast: Boolean(model.fast),
     }))
 }

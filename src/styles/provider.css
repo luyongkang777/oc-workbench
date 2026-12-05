@@ -522,6 +522,18 @@
   color: var(--text-2);
 }
 
+.provider-model-fast {
+  margin-left: 0;
+  cursor: pointer;
+}
+
+.provider-model-fast input {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  accent-color: var(--accent, #4c8dff);
+}
+
 .provider-limit-input {
   width: 96px;
   height: 24px;

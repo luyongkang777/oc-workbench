@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { listForms, type FormInfo } from '../api/chat'
+import { publishTaskActivity } from '../api/taskAlerts'
 
 /**
  * 当前会话里等待答复的表单（question 工具）。
@@ -12,8 +13,10 @@ export function useChatForms(connected: boolean, sessionID: string | null) {
   currentRef.current = sessionID
 
   const reload = useCallback(async (sid: string) => {
+    const requestedAt = performance.now()
     try {
       const list = await listForms(sid)
+      publishTaskActivity({ forms: list, sessionID: sid, requestedAt })
       if (currentRef.current === sid) {
         setForms(list)
         setError(null)

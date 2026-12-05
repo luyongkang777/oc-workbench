@@ -5,6 +5,7 @@
 //   2. 模型名要带商家名（"DeepSeek V4.1 Flash (OpenCode Go)"）；
 //   3. 全选 / 取消全选 / 勾选这些按钮判定不卡死。
 import assert from 'node:assert/strict'
+import './modelSpeed.test.mjs'
 import test from 'node:test'
 
 import {
@@ -20,6 +21,8 @@ import {
   EMPTY_FORM,
   formFromProvider,
   GEMINI_WEB_PRESET,
+  inferContext,
+  LONG_CONTEXT,
   OPENCODE_FREE_BASE_URL,
   OPENCODE_FREE_KEY,
   OPENCODE_GO_BASE_URL,
@@ -31,6 +34,7 @@ import {
   toDraft,
   toSaveModels,
   togglePicked,
+  updateModelFast,
   updateModelLimit,
   visibleModels,
   WORKBUDDY_PRESET,
@@ -168,6 +172,64 @@ test('自定义上下文：输入框改的值要能存下来', () => {
   assert.equal(effectiveOutput({ id: 'x', name: 'x', context: 0, output: 0 }), 0)
 })
 
+test('旧推断函数保留兼容，实际表单未知上限不再猜测', () => {
+  assert.equal(inferContext('gpt-5.5'), LONG_CONTEXT)
+  assert.equal(inferContext('gpt-5.6-sol'), LONG_CONTEXT)
+  assert.equal(inferContext('gpt-6'), LONG_CONTEXT)
+  assert.equal(inferContext('gpt-6.2-astra'), LONG_CONTEXT)
+  assert.equal(inferContext('gpt-6.1-terra'), LONG_CONTEXT)
+  // 群里公告：除了 6.1sol 是 500k
+  assert.equal(inferContext('gpt-6.1-sol'), 500_000)
+  assert.equal(inferContext('openai/gpt-6.1-sol'), 500_000)
+  // 不认识的老模型 / 别的家族仍回默认值
+  assert.equal(inferContext('gpt-4o'), 0)
+  assert.equal(inferContext('deepseek-chat'), 0)
+
+  // 上游没给 context 时，只有缺失值才按模型推断。
+  const fetched = applyRemoteModels(EMPTY_FORM, [
+    { id: 'gpt-6.2-sol', name: 'GPT 6.2 Sol', context: 0, output: 0 },
+  ])
+  assert.equal(fetched.models[0].context, 0)
+  assert.equal(effectiveContext(fetched.models[0]), 0, '没有准确元数据时不按模型家族猜测')
+
+  const stale = {
+    ...EMPTY_FORM,
+    models: [{ id: 'gpt-6.2-sol', name: 'GPT 6.2 Sol', context: 253_000, output: 0 }],
+    picked: ['gpt-6.2-sol'],
+  }
+  assert.equal(applyRemoteModels(stale, fetched.models).models[0].context, 253_000)
+  // 只是打开旧配置、不点「获取模型」时，253k 视为真实值保留（不擅自吹大）
+  const reopened = formFromProvider({
+    id: 'relay',
+    name: '中转站',
+    baseURL: 'https://relay/v1',
+    keyMasked: 'sk-…abcd',
+    models: [{ id: 'gpt-6.2-sol', name: 'GPT 6.2 Sol', context: 253_000 }],
+  })
+  assert.equal(reopened.models[0].context, 253_000)
+  // 无法区分历史默认值和真实 128k：保留明确的正数。
+  const legacy = formFromProvider({
+    id: 'relay',
+    name: '中转站',
+    baseURL: 'https://relay/v1',
+    keyMasked: 'sk-…abcd',
+    models: [{ id: 'gpt-6.2-sol', name: 'GPT 6.2 Sol', context: 128_000 }],
+  })
+  assert.equal(toSaveModels(legacy, 'relay')[0].context, 128_000)
+})
+
+test('Fast 开关：勾选后保存清单带 variants.fast', () => {
+  let form = applyRemoteModels(EMPTY_FORM, [
+    { id: 'gpt-6.1-sol', name: 'GPT 6.1 Sol', context: 0, output: 0 },
+  ])
+  form = updateModelFast(form, 'gpt-6.1-sol', true)
+  const saved = toSaveModels(form, '中转站')
+  assert.equal(saved[0].fast, true)
+  assert.equal(saved[0].context, 0)
+  const off = toSaveModels(updateModelFast(form, 'gpt-6.1-sol', false), '中转站')
+  assert.equal(off[0].fast, false)
+})
+
 test('保存清单：只提交勾选的，名字带商家名，带上真实上下文', () => {
   const form = { ...EMPTY_FORM, ...FULL, models: OPTIONS, picked: ['claude-sonnet-5-5'] }
   const saved = toSaveModels(form, 'Command Code')
@@ -199,7 +261,7 @@ test('保存清单：id 当名字时按 id 拆词再拼商家名', () => {
   }
   const saved = toSaveModels(form, 'OpenCode Go')
   assert.equal(saved[0].name, 'DeepSeek V4.1 Flash (OpenCode Go)')
-  // 上游没给上下文 → 提交默认值（保证模型可用）
+  // 上游没给上下文 → 提交 0，避免伪造 128k
   assert.equal(saved[0].context, DEFAULT_CONTEXT)
 })
 

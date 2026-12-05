@@ -11,6 +11,7 @@ use std::path::PathBuf;
             name: format!("{id} (Test)"),
             context,
             output,
+            fast: None,
         }
     }
 

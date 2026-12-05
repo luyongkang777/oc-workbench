@@ -9,6 +9,35 @@ use crate::provider::{is_masked, read_json, read_key_for, status_json};
 use crate::provider_store::{config_path, save_config};
 use crate::provider_upsert::{remove_provider, upsert_provider};
 
+/// 顶栏开启快速时只补目标模型的档位，不重写整个 provider 或密钥。
+pub(crate) fn speed_endpoint(request: Request) {
+    let Some((request, body)) = read_json(request) else { return };
+    let provider = body.get("providerID").and_then(Value::as_str).unwrap_or("");
+    let model = body.get("modelID").and_then(Value::as_str).unwrap_or("");
+    let effort = body.get("effort").and_then(Value::as_str).unwrap_or("");
+    let Some(path) = config_path(None) else {
+        let _ = crate::server::json_error(request, 500, "找不到配置文件"); return;
+    };
+    let result = save_config(&path, |config| {
+        let fields = config.get_mut("provider").and_then(|v| v.get_mut(provider))
+            .and_then(|v| v.get_mut("models")).and_then(|v| v.get_mut(model))
+            .and_then(Value::as_object_mut).ok_or("找不到本机接入模型")?;
+        if !effort.is_empty() && !["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"].contains(&effort) {
+            return Err("不支持的思考强度".into());
+        }
+        if !effort.is_empty() {
+            let variants = fields.entry("variants").or_insert_with(|| serde_json::json!({}));
+            variants.as_object_mut().ok_or("variants 不是对象")?.entry(effort)
+                .or_insert_with(|| serde_json::json!({"reasoningEffort": effort}));
+        }
+        crate::provider_upsert::update_fast(fields, model, true)
+    });
+    match result {
+        Ok(_) => { let _ = crate::server::respond_json(request, 200, "{\"ok\":true}".into()); }
+        Err((code, message)) => { let _ = crate::server::json_error(request, code, &message); }
+    }
+}
+
 pub(crate) fn save_endpoint(request: Request) {
     let Some((request, map)) = read_json(request) else {
         return;
@@ -120,6 +149,7 @@ pub(crate) fn parse_models(value: Option<&Value>) -> Vec<crate::provider_store::
                             .to_string(),
                         context: item.get("context").and_then(Value::as_u64).unwrap_or(0),
                         output: item.get("output").and_then(Value::as_u64).unwrap_or(0),
+                        fast: item.get("fast").and_then(Value::as_bool),
                         id,
                     })
                 })
@@ -157,4 +187,3 @@ pub(crate) fn remove_endpoint(request: Request) {
 }
 
 // ---------- 共用：读 JSON 请求体 ----------
-

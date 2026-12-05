@@ -6,6 +6,67 @@ use serde_json::{json, Map, Value};
 
 use crate::provider_store::ModelSpec;
 
+pub(crate) fn update_fast(fields: &mut Map<String, Value>, model: &str, enabled: bool) -> Result<(), String> {
+    if enabled {
+        let variants = fields.entry("variants").or_insert_with(|| json!({}));
+        let variants = variants.as_object_mut().ok_or("模型 variants 不是对象")?;
+        // OpenCode 自定义 GPT 的隐式三档会被显式 variants 整段替代。
+        let bare_id = model.rsplit(['/', ':']).next().unwrap_or(model);
+        if variants.keys().all(|key| key == "fast") && bare_id.to_ascii_lowercase().starts_with("gpt-") {
+            for effort in ["low", "medium", "high", "xhigh", "max"] {
+                variants.insert(effort.into(), json!({ "reasoningEffort": effort }));
+            }
+        }
+        if bare_id.to_ascii_lowercase().starts_with("gpt-") {
+            for effort in ["low", "medium", "high", "xhigh", "max"] {
+                variants.entry(effort).or_insert_with(|| json!({ "reasoningEffort": effort }));
+            }
+        }
+        let slot = variants.entry("fast").or_insert_with(|| json!({}));
+        if !crate::provider_store::is_fast_slot(slot) {
+            slot.as_object_mut().ok_or("模型 variants.fast 不是对象")?
+                .insert("service_tier".into(), json!("fast"));
+        }
+        let fast = slot.as_object().ok_or("模型 variants.fast 不是对象")?.clone();
+        // 组合保留原档位的全部请求参数，不把快速当成一种思考强度。
+        let bases: Vec<_> = variants.iter()
+            .filter(|(id, _)| ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"].contains(&id.as_str()))
+            .map(|(id, value)| (id.clone(), value.clone())).collect();
+        for (id, base) in bases {
+            let Some(mut combined) = base.as_object().cloned() else { continue };
+            // 浅合并之外，对 body/settings 也保留思考参数。
+            if let Some(tier) = fast.get("service_tier") {
+                combined.insert("service_tier".into(), tier.clone());
+            }
+            for (parent, key) in [("body", "service_tier"), ("settings", "serviceTier")] {
+                if let Some(tier) = fast.get(parent).and_then(|value| value.get(key)) {
+                    let inner = combined.entry(parent).or_insert_with(|| json!({}));
+                    inner.as_object_mut().ok_or("档位参数不是对象")?.insert(key.into(), tier.clone());
+                }
+            }
+            // 专用命名空间可安全重建，不覆盖用户手写的 high-fast。
+            variants.insert(format!("workbench-fast-{id}"), Value::Object(combined));
+        }
+        return Ok(());
+    }
+
+    let Some(variants) = fields.get_mut("variants").and_then(Value::as_object_mut) else { return Ok(()) };
+    // 组合档位保留在磁盘：可能仍有会话引用它们；开关只控制可配置的默认 fast 槽位。
+    let Some(slot) = variants.get_mut("fast").filter(|v| crate::provider_store::is_fast_slot(v)).and_then(Value::as_object_mut) else { return Ok(()) };
+    if slot.get("service_tier") == Some(&json!("fast")) { slot.remove("service_tier"); }
+    for (parent, key) in [("body", "service_tier"), ("settings", "serviceTier")] {
+        if let Some(inner) = slot.get_mut(parent).and_then(Value::as_object_mut) {
+            if inner.get(key) == Some(&json!("fast")) {
+                inner.remove(key);
+                if inner.is_empty() { slot.remove(parent); }
+            }
+        }
+    }
+    if slot.is_empty() { variants.remove("fast"); }
+    if variants.is_empty() { fields.remove("variants"); }
+    Ok(())
+}
+
 pub(crate) fn upsert_provider(
     map: &mut Map<String, Value>,
     id: &str,
@@ -101,6 +162,11 @@ pub(crate) fn upsert_provider(
                     }
                 }
             }
+        }
+        // Fast 档位：勾选就补 `variants.fast = { service_tier: "fast" }`，
+        // 取消时只删工作台写的那个，保留用户自己的 low/high/max 等档位。
+        if let Some(enabled) = spec.fast {
+            update_fast(&mut fields, key, enabled)?;
         }
         let display = spec.name.trim();
         if !display.is_empty() {

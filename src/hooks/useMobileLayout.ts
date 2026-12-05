@@ -30,7 +30,11 @@ export function isMobileWidth(width: number, height = Number.POSITIVE_INFINITY):
 /** 同步判断当前视口：给「非组件」里决定拉多少数据用（如消息首屏条数）。 */
 export function isMobileViewport(): boolean {
   if (typeof window === 'undefined') return false
-  return isMobileWidth(window.innerWidth, window.innerHeight)
+  // 移动浏览器会把溢出内容计入 innerWidth（390px 屏幕可能读成 940px），
+  // clientWidth 才是布局可用宽度，避免桌面布局把手机判断锁死。
+  const width = typeof document === 'undefined' ? 0 : document.documentElement.clientWidth
+  const height = typeof document === 'undefined' ? 0 : document.documentElement.clientHeight
+  return isMobileWidth(width || window.innerWidth, height || window.innerHeight)
 }
 
 export function normalizePane(raw: string | null | undefined): MobilePane {
@@ -54,7 +58,7 @@ function savePane(pane: MobilePane): void {
 }
 
 export function useMobileLayout() {
-  const [mobile, setWide] = useState(() => isMobileWidth(window.innerWidth, window.innerHeight))
+  const [mobile, setWide] = useState(isMobileViewport)
   const [pane, setPaneState] = useState<MobilePane>(readPane)
 
   useEffect(() => {
@@ -66,7 +70,7 @@ export function useMobileLayout() {
      *      表现就是「窗口已经拉宽了，界面还是手机单列 + 底部导航」。
      */
     const query = window.matchMedia(`(max-width: ${MOBILE_MAX_WIDTH}px), (max-height: ${MOBILE_MAX_HEIGHT}px)`)
-    const sync = () => setWide(isMobileWidth(window.innerWidth, window.innerHeight))
+    const sync = () => setWide(isMobileViewport())
     sync()
     query.addEventListener('change', sync)
     window.addEventListener('resize', sync)

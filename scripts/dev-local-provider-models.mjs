@@ -4,6 +4,11 @@ import { httpError } from './dev-local-provider-util.mjs'
 
 const NET_TIMEOUT = 20_000
 
+function tokenLimit(...values) {
+  return values.map((value) => typeof value === 'number' || typeof value === 'string' ? Number(value) : 0)
+    .find((value) => Number.isSafeInteger(value) && value > 0 && value <= 100_000_000) || 0
+}
+
 /** Gemini 原生模型清单（OpenAI 兼容清单不带上下文长度）。 */
 const GEMINI_NATIVE_MODELS = 'https://generativelanguage.googleapis.com/v1beta/models'
 
@@ -76,14 +81,11 @@ export function pickModelOptions(payload) {
     const key = id.trim()
     if (out.some((seen) => seen.id === key)) return
     const limit = item?.limit || {}
-    const context =
-      Number(limit.context) ||
-      Number(item?.context_length) ||
-      Number(item?.context_window) ||
-      Number(item?.context) ||
-      0
-    const output =
-      Number(limit.output) || Number(item?.max_output_tokens) || Number(item?.output) || 0
+    const context = tokenLimit(limit.context, item?.context_length, item?.context_window,
+      item?.context, item?.max_context_length, item?.max_model_len, item?.context_window_size,
+      item?.inputTokenLimit, item?.max_input_tokens)
+    const output = tokenLimit(limit.output, item?.max_output_tokens, item?.output,
+      item?.outputTokenLimit, item?.max_completion_tokens, item?.top_provider?.max_completion_tokens)
     out.push({
       id: key,
       name: typeof item?.name === 'string' && item.name.trim() ? item.name.trim() : key,

@@ -58,6 +58,9 @@ jobs:
       - name: 前端测试
         run: npm test
 
+      - name: 模型上限与提醒回归
+        run: node --experimental-strip-types --test scripts/modelMetadata.test.mjs scripts/modelSpeed.test.mjs scripts/taskAlerts.test.mjs scripts/reasoningVariants.test.mjs
+
       # 网关是部署到服务器上的独立 Go 程序，发版前也必须过一遍
       - uses: actions/setup-go@v5
         with:

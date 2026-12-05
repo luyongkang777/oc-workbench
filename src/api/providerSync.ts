@@ -96,7 +96,7 @@ export async function buildLocalProfile(): Promise<SyncProfile> {
       name: string
       baseURL: string
       apiKey: string
-      models: Array<{ id: string; name: string; context: number; output: number }>
+      models: Array<{ id: string; name: string; context: number; output: number; fast?: boolean }>
     }>
   }>('/local/provider/export', undefined, 20_000)
   if (data.ok === false) throw new Error(data.error || '导出本机配置失败')
@@ -112,6 +112,7 @@ export async function buildLocalProfile(): Promise<SyncProfile> {
         name: model.name,
         context: model.context ?? 0,
         output: model.output ?? 0,
+        fast: model.fast,
       })),
     })),
   }

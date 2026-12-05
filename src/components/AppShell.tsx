@@ -19,6 +19,7 @@ import SubagentPanel from './SubagentPanel'
 import Terminal from './Terminal'
 import TopBar from './TopBar'
 import WelcomePane from './WelcomePane'
+import TaskAlerts from './TaskAlerts'
 import { isRemoteHost } from '../api/auth'
 import { currentPlatform } from '../api/platform'
 import { coverageText } from '../api/rules'
@@ -155,6 +156,7 @@ export default function AppShell() {
       data-shell={desktopShell ? '1' : undefined}
     >
       <IconDefs />
+      <TaskAlerts />
       {/* 同账号下在线的电脑：直接顶在最上面，方便来回切（只有一台时自己会隐藏） */}
       <DeviceStrip />
       <TopBar

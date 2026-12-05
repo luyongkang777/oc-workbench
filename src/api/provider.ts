@@ -1,5 +1,6 @@
 import { localRequest } from './client'
 import { normalizeBaseURL, type ModelOption, type ProviderDraft } from './providerFormat'
+import { enrichModelMetadata } from './modelMetadata'
 
 /**
  * 第三方 API 接入：`/local/provider/*`（外壳与 dev 两套实现，字段逐字一致）。
@@ -46,6 +47,8 @@ export type SaveModel = {
   name: string
   context: number
   output: number
+  /** 是否开启 Fast 服务档位（写进 variants.fast） */
+  fast?: boolean
 }
 
 export async function getProviderStatus(): Promise<ProviderStatus> {
@@ -70,7 +73,7 @@ export async function fetchProviderModels(
       }),
     },
   )
-  return data.models ?? []
+  return enrichModelMetadata(data.models ?? [], draft.baseURL)
 }
 
 /** 保存一条 provider（新增或覆盖同 id）。 */

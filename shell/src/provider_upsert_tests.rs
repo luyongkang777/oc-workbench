@@ -11,6 +11,7 @@ use std::path::PathBuf;
             name: format!("{id} (Test)"),
             context,
             output,
+            fast: Some(false),
         }
     }
 
@@ -307,6 +308,60 @@ use std::path::PathBuf;
         let variants = &saved["provider"]["workbuddy"]["models"]["kimi-k2.6"]["variants"];
         assert_eq!(variants["low"]["reasoningEffort"], "low", "空壳档位要补上值");
         assert_eq!(variants["max"]["reasoningEffort"], "max");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn fast_variant_is_written_and_removed_without_touching_user_variants() {
+        let dir = temp_dir("fast-variant");
+        let path = dir.join("opencode.json");
+        fs::write(
+            &path,
+            r#"{"provider":{"p":{"name":"P","options":{"baseURL":"https://p/v1","apiKey":"sk-1234567890abcdef"},"models":{"gpt-6.1-sol":{"name":"GPT","variants":{"high":{"reasoningEffort":"high"}}}}}}}"#,
+        )
+        .unwrap();
+        let mut item = spec("gpt-6.1-sol", 500_000, 0);
+        item.fast = Some(true);
+        let saved = save_config(&path, |config| {
+            upsert_provider(
+                config,
+                "p",
+                "P",
+                "https://p/v1",
+                "sk-1234567890abcdef",
+                &[item],
+            )
+        })
+        .unwrap();
+        let variants = &saved["provider"]["p"]["models"]["gpt-6.1-sol"]["variants"];
+        assert_eq!(variants["fast"]["service_tier"], "fast");
+        assert_eq!(variants["high"]["reasoningEffort"], "high", "用户档位不能被删");
+        assert_eq!(variants["workbench-fast-high"]["reasoningEffort"], "high");
+        assert_eq!(variants["workbench-fast-high"]["service_tier"], "fast");
+        assert_eq!(variants["workbench-fast-max"]["reasoningEffort"], "max");
+        assert_eq!(variants["workbench-fast-xhigh"]["service_tier"], "fast");
+        assert_eq!(
+            crate::provider_store::is_fast_variant(
+                &saved["provider"]["p"]["models"]["gpt-6.1-sol"]
+            ),
+            true
+        );
+
+        // 关掉 Fast：只删 fast，保留 high
+        let saved = save_config(&path, |config| {
+            upsert_provider(
+                config,
+                "p",
+                "P",
+                "https://p/v1",
+                "sk-1234567890abcdef",
+                &[spec("gpt-6.1-sol", 500_000, 0)],
+            )
+        })
+        .unwrap();
+        let variants = &saved["provider"]["p"]["models"]["gpt-6.1-sol"]["variants"];
+        assert!(variants.get("fast").is_none(), "关掉 Fast 后不能留下档位");
+        assert_eq!(variants["high"]["reasoningEffort"], "high");
         let _ = fs::remove_dir_all(&dir);
     }
 

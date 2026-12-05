@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { isRemoteHost } from '../api/auth'
 import { getSession } from '../api/chat'
+import { publishTaskActivity } from '../api/taskAlerts'
 import { onPageFocus, pageVisible, pollInterval } from '../api/visibility'
 import {
   LOCAL_INTERVALS,
@@ -55,6 +56,7 @@ export function useChatRunning(connected: boolean, currentID: string | null) {
       try {
         const session = await getSession(currentID)
         if (!alive) return
+        publishTaskActivity({ session })
         const busy = nextRunningID(currentID, session) !== null
         const busyAt = session?.time?.busy ?? 0
         lastBusyRef.current = busyAt
@@ -102,6 +104,7 @@ export function useChatRunning(connected: boolean, currentID: string | null) {
       try {
         const session = await getSession(currentID!)
         if (!alive) return
+        publishTaskActivity({ session })
         failures = 0
         const busy = nextRunningID(currentID!, session) !== null
         const busyAt = session?.time?.busy ?? 0

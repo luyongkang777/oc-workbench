@@ -19,6 +19,8 @@
 import { httpError, readJson, sendJson } from './dev-local-provider-util.mjs'
 import {
   configPath,
+  isFastModel,
+  updateFast,
   keyFromDisk,
   readConfig,
   readStatus,
@@ -108,6 +110,7 @@ async function handle(req, res) {
           name: item?.name || key,
           context: Number(item?.limit?.context) || 0,
           output: Number(item?.limit?.output) || 0,
+          fast: isFastModel(item),
         })),
       })
     }
@@ -150,6 +153,22 @@ async function handle(req, res) {
     return
   }
 
+  if (action === 'speed') {
+    const body = map
+    const efforts = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra']
+    const effort = body.effort || ''
+    if (effort && !efforts.includes(effort)) throw httpError(400, '不支持的思考强度')
+    saveConfig((config) => {
+      const model = config.provider?.[body.providerID]?.models?.[body.modelID]
+      if (!model) throw httpError(404, '找不到本机接入模型')
+      if (effort) {
+        model.variants ??= {}
+        model.variants[effort] ??= { reasoningEffort: effort }
+      }
+      updateFast(model, body.modelID, true)
+    })
+    return sendJson(res, 200, { ok: true })
+  }
   if (action === 'apply') {
     // 账号同步：一次写入多个 provider + 可选默认模型（与 Rust 的 apply_endpoint 同口径）
     const list = Array.isArray(map.providers) ? map.providers : []
@@ -217,4 +236,3 @@ export function localProviderPlugin() {
     },
   }
 }
-

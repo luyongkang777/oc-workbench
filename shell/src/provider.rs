@@ -38,6 +38,13 @@ pub fn handle(request: Request, path: &str, _url: &str) {
             }
             models_endpoint(request, path.ends_with("test"));
         }
+        "speed" => {
+            if request.method() != &Method::Post {
+                let _ = crate::server::json_error(request, 405, "快速配置只支持 POST");
+                return;
+            }
+            crate::provider_write::speed_endpoint(request);
+        }
         "save" => {
             if request.method() != &Method::Post {
                 let _ = crate::server::json_error(request, 405, "保存只支持 POST");
@@ -225,4 +232,3 @@ mod tests {
         assert!(!is_masked("sk-1234567890abcdef"));
     }
 }
-

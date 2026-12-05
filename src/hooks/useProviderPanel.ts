@@ -22,6 +22,7 @@ import {
   saveBlockReason,
   setPickedAll,
   toSaveModels,
+  updateModelFast,
   updateModelLimit,
   togglePicked,
   visibleModels,
@@ -168,6 +169,10 @@ export function useProviderPanel(open: boolean, root = ''): ProviderController {
     setForm((cur) => updateModelLimit(cur, modelId, field, raw))
   }, [])
 
+  const fast = useCallback((modelId: string, on: boolean) => {
+    setForm((cur) => updateModelFast(cur, modelId, on))
+  }, [])
+
   const fetchModels = useCallback(async () => {
     if (busy) return
     setBusy(true)
@@ -296,6 +301,7 @@ export function useProviderPanel(open: boolean, root = ''): ProviderController {
     toggle,
     selectAll,
     limit,
+    fast,
     normalizedBase,
   }
 }

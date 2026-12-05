@@ -199,17 +199,25 @@ export default function ChatTabs({
         // 空槽位（点了 + 还没聊）优先复用，别白留一格
         const blank = prev.findIndex((tab) => !tab.sessionID)
         if (blank >= 0) {
-          setActiveID(prev[blank].id)
-          return prev.map((tab, index) => (index === blank ? { ...tab, sessionID } : tab))
+          const tab = { id: nextTabID(seq), sessionID }
+          setSeq((value) => value + 1)
+          setActiveID(tab.id)
+          return prev.map((item, index) => (index === blank ? tab : item))
         }
-        if (prev.length >= MAX_TABS) return prev
+        // 外部提醒必须能打开：标签已满时复用当前槽位，草稿仍按会话保存。
+        if (prev.length >= MAX_TABS) {
+          const tab = { id: nextTabID(seq), sessionID }
+          setSeq((value) => value + 1)
+          setActiveID(tab.id)
+          return prev.map((item) => item.id === activeID ? tab : item)
+        }
         const tab = { id: nextTabID(seq), sessionID }
         setSeq((value) => value + 1)
         setActiveID(tab.id)
         return [...prev, tab]
       })
     },
-    [seq],
+    [seq, activeID],
   )
   // 外部请求的 effect 定义在上面，这里把最新实现挂进去
   openSessionTabRef.current = openSessionTab

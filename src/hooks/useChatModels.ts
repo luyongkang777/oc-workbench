@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { PROVIDERS_APPLIED_EVENT } from './useProviderSync'
+import { localRequest } from '../api/client'
+import { splitSpeed } from '../components/modelSpeed'
 import {
   getDefaultModel,
   listBuiltinProviderIDs,
@@ -158,6 +160,23 @@ export function useChatModels(root: string, connected: boolean) {
    */
   const pickVariant = useCallback(
     async (next: ModelInfo, sessionID: string | null, variant?: string) => {
+      const speed = splitSpeed(variant)
+      if (speed.fast && (variant?.startsWith('workbench-fast-') || !next.variants?.some((item) => item.id === variant))) {
+        await localRequest('/local/provider/speed', undefined, 20_000, {
+          method: 'POST', headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ providerID: next.providerID, modelID: next.id, effort: speed.effort }),
+        })
+        // 配置热加载是异步的：必须等服务端能解析组合档位再切会话。
+        let available = false
+        for (let attempt = 0; attempt < 20; attempt++) {
+          const list = await fetchModels()
+          available = Boolean(list.find((item) => item.id === next.id && item.providerID === next.providerID)
+            ?.variants?.some((item) => item.id === variant))
+          if (available) break
+          await new Promise((resolve) => window.setTimeout(resolve, 250))
+        }
+        if (!available) throw new Error('快速配置尚未加载，请稍后重试')
+      }
       const key: ModelRef = variant
         ? { id: next.id, providerID: next.providerID, variant }
         : { id: next.id, providerID: next.providerID }
@@ -165,7 +184,7 @@ export function useChatModels(root: string, connected: boolean) {
       setModel(key)
       return key
     },
-    [],
+    [fetchModels],
   )
 
   return { models, loading, error, reload: load, refresh, model, syncSession, pick, pickVariant }

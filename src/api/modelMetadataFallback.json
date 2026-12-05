@@ -1,0 +1,16 @@
+{
+  "minimax-cn": {
+    "api": "https://api.minimax.cn/anthropic/v1",
+    "models": {
+      "MiniMax-M2": { "limit": { "context": 204800, "output": 131072 } },
+      "MiniMax-M2.1": { "limit": { "context": 204800, "output": 131072 } },
+      "MiniMax-M2.5": { "limit": { "context": 204800, "output": 131072 } },
+      "MiniMax-M2.5-highspeed": { "limit": { "context": 204800, "output": 131072 } },
+      "MiniMax-M2.7": { "limit": { "context": 204800, "output": 131072 } },
+      "MiniMax-M2.7-highspeed": { "limit": { "context": 204800, "output": 131072 } },
+      "MiniMax-M3": { "limit": { "context": 1000000, "output": 524288 } },
+      "MiniMax-M3.1-Flash": { "limit": { "context": 1000000, "output": 524288 } },
+      "MiniMax-M4": { "limit": { "context": 1000000, "output": 262144 } }
+    }
+  }
+}

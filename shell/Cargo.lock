@@ -2064,7 +2064,7 @@ dependencies = [
 
 [[package]]
 name = "oc-workbench-shell"
-version = "1.22.6"
+version = "1.22.7"
 dependencies = [
  "aes-gcm",
  "base64 0.22.1",

@@ -901,7 +901,9 @@ export function sessionLastAt(session: SessionInfo): number | undefined {
 
 /** 服务端推来的事件。字段按实际用到的那几个声明，其余不管。 */
 export type StreamEvent = {
+  created?: number
   type?: string
+  location?: { directory?: string }
   data?: {
     sessionID?: string
     assistantMessageID?: string
@@ -915,7 +917,8 @@ export type StreamEvent = {
     started?: number
     agent?: string
     model?: { id?: string; providerID?: string }
-    form?: { sessionID?: string }
+    form?: Partial<FormInfo>
+    id?: string
   }
 }
 

@@ -345,3 +345,41 @@ REVIEW: 中 | 🔴0 🟡1 🟢2 | 结论: Approve
 - **免费池有额度上限且按 IP 计**：本机 2026-11-20 已用光（429，约 16 小时后重置）。
   接入链路本身已验证（回 429 而不是 403，说明免费池的三道校验都通过了），
   但「真跑一轮对话」要等额度恢复才能验。
+
+## 2026-12-03 GPT Fast 档位 + 1M 上下文兜底
+
+需求：中转站（`api.xingrenserver.top`）支持 Fast，且 `GET /v1/models` 不返回
+上下文长度；之前面板一律显示/保存 128k，Fast 也没有入口。
+
+### 做了什么
+
+- 模型清单新增「快速」勾选框。保存时写进 `opencode.json`：
+  `models.<id>.variants.fast = { "service_tier": "fast" }`。
+  - 取消勾选只删工作台写的 `fast` 槽位，保留用户自己的 `low/high/max`。
+  - 账号同步的 export/apply 也带 `fast`，换电脑不会丢。
+- 顶栏档位下拉把 `fast` 显示成「快速」（`ultrafast` → 「极速」），
+  作为独立速度开关，不再与思考强度互斥；内部使用 high-fast 等组合档位。
+- 上下文兜底：上游 `/models` 没给 `context` 时，已知 GPT 模型按
+  `inferContext` 给值：`gpt-6.1-sol` = 500k，`gpt-5.5 / 5.6 / 6.x` = 1M；
+  上游未报告时优先保留已有正值（包括 128k），没有值才使用推断。
+
+### 验证
+
+- 实测 relay 的 `POST /v1/chat/completions` 带 `service_tier: "fast"` 比 default
+  平均快约 20%（4 轮：2.90s vs 3.63s），响应里的 `service_tier` 仍回 default，
+  不能靠该字段判断是否生效。
+- 用 opencode v2.4.4 + 本机 echo 上游确认：legacy `variants.fast =
+  { service_tier: "fast" }` 会被归一化成 `body.service_tier`，实际请求体带
+  `service_tier: "fast"`；`/api/model` 也能看到 `fast` 档位。
+- 用真实 relay 跑通 `opencode --standalone run -m fastprobe/gpt-6.1-sol#fast`，
+  返回 OK。
+- 单测：`providerForm` / `providerStore` / `reasoningVariants` 新增用例全绿；
+  Node 全量 **804** 项、Rust **366** 项、`tsc --noEmit`、`vite build` 全绿。
+
+## 2026-12-05 模型上限来源与目录补全
+
+- 实际表单不再使用 GPT 家族推断和统一 128k 默认值；旧推断函数仅为兼容保留。
+- 接口上限优先，缺失时按精确型号查询 models.dev；候选存在歧义时不猜测。
+- 界面区分接口返回、目录参考、已保存和手动设置；未知值留空，不伪造上限。
+- 增加缓存及已核实的 MiniMax 离线参考数据，重新获取可更新旧配置中的 128k。
+- 回归包含解析字段、来源优先级、离线回退、保存参数及浏览器真实点击。

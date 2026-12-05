@@ -33,7 +33,7 @@ export type VariantSource = {
  * 标准档位顺序。所有模型的档位都按这个顺序排，配置里多出来的档位插到对应位置，
  * 认不出的排最后——避免下拉顺序随配置乱跳。
  */
-const ORDER: string[] = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra']
+const ORDER: string[] = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'fast', 'ultrafast']
 
 /** 三档：低 / 高 / 最高。DeepSeek、Kimi、GLM、MiniMax 这类都按这个来。 */
 const LHV: string[] = ['low', 'high', 'max']

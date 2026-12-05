@@ -88,12 +88,34 @@ pub(crate) fn mask_key(key: &str) -> String {
     format!("{head}…{tail}")
 }
 
-/// 保存时提交的一条模型（界面会带上上下文/输出上限与显示名）。
+/// 保存时提交的一条模型（界面会带上上下文/输出上限、显示名与 Fast 开关）。
 pub struct ModelSpec {
     pub id: String,
     pub name: String,
     pub context: u64,
     pub output: u64,
+    /// 是否启用 Fast 服务档位（写入 `variants.fast = { service_tier: "fast" }`）。
+    pub fast: Option<bool>,
+}
+
+/// 单个 `variants.fast` 槽位是不是工作台写的 Fast 档位。
+///
+/// 只认 `service_tier: "fast"`（旧版扁平写法或 opencode 归一化后的 `body` 写法），
+/// 不碰用户自己写的 `fast: { reasoningEffort: ... }` 之类。
+pub(crate) fn is_fast_slot(fast: &Value) -> bool {
+    let tier = fast
+        .get("service_tier")
+        .or_else(|| fast.get("body").and_then(|body| body.get("service_tier")))
+        .or_else(|| fast.get("settings").and_then(|settings| settings.get("serviceTier")));
+    tier.and_then(Value::as_str) == Some("fast")
+}
+
+/// 这条模型是否启用了工作台写入的 Fast 档位。
+pub(crate) fn is_fast_variant(item: &Value) -> bool {
+    item.get("variants")
+        .and_then(|value| value.get("fast"))
+        .map(is_fast_slot)
+        .unwrap_or(false)
 }
 
 pub(crate) fn limit_of(item: &Value) -> (u64, u64) {
@@ -139,6 +161,7 @@ pub(crate) fn provider_view(id: &str, value: &Value) -> Value {
                         "name": item.get("name").and_then(Value::as_str).unwrap_or(key),
                         "context": context,
                         "output": output,
+                        "fast": is_fast_variant(item),
                     })
                 })
                 .collect()

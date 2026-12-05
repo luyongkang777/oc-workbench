@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react'
 import { BALANCE_REFRESH_EVENT } from '../api/balance'
 import { isIncrementalEvent, subscribeEvents, type StreamEvent } from '../api/chat'
 import { retryDelay } from '../components/retryPolicy'
+import { publishTaskActivity } from '../api/taskAlerts'
 
 /**
  * 事件合并窗口：只有「需要全量对账」的事件才走这里。
@@ -114,6 +115,7 @@ export function useChatEvents(
       while (!stopped) {
         try {
           await subscribeEvents((event) => {
+            if (!isIncrementalEvent(event.type)) publishTaskActivity({ stream: event })
             // 一轮模型调用结束 = 刚刚扣了钱：广播一次，让顶栏余额立刻更新。
             // 任何会话都算（余额是账号级的），胶囊自己做了 2.5 秒节流。
             if (typeof event.type === 'string' && event.type.endsWith('step.ended')) {

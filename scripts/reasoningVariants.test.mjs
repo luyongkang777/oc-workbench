@@ -66,6 +66,12 @@ test('配置里额外的档位（none/minimal）会被保留，且按标准顺�
     '标准顺序：none → minimal → low → high → max')
 })
 
+test('配置里的 fast 档位会保留并在最后（服务档位，不是思考强度）', () => {
+  const cfg = [{ id: 'fast', body: { service_tier: 'fast' } }]
+  const list = ids(reasoningVariants({ id: 'gpt-6.1-sol', variants: cfg }))
+  assert.deepEqual(list, [...LMHHX, 'fast'])
+})
+
 test('配置里认不出的档位排最后，不插到中间', () => {
   const cfg = [{ id: 'medium' }, { id: 'weird-custom' }]
   const list = ids(reasoningVariants({ id: 'glm-5.3', variants: cfg }))

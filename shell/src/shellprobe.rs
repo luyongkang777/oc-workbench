@@ -123,6 +123,17 @@ fn probe_runs(exe: &Path) -> bool {
 
 /// 同上，但超时由调用方给（测试用）。
 fn probe_runs_within(exe: &Path, timeout: Duration) -> bool {
+    // Windows 对畸形 exe 的 CreateProcess 可能卡在系统兼容性处理里，
+    // 此时尚未返回 Child，后面的超时无法生效。先拒绝非 PE 文件和目录。
+    #[cfg(windows)]
+    {
+        use std::io::Read;
+        let Ok(mut file) = std::fs::File::open(exe) else { return false };
+        let mut signature = [0u8; 2];
+        if file.read_exact(&mut signature).is_err() || signature != *b"MZ" {
+            return false;
+        }
+    }
     let mut cmd = std::process::Command::new(exe);
     cmd.args(["-NoProfile", "-NonInteractive", "-Command", "exit 0"])
         .stdin(std::process::Stdio::null())

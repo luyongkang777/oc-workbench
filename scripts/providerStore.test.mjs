@@ -8,6 +8,8 @@ import { test } from 'node:test'
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import { Readable } from 'node:stream'
+import { localProviderPlugin } from './dev-local-provider.mjs'
 
 import { maskKey, parseSaveModels, readStatus, saveConfig, upsertProvider, removeProvider } from './dev-local-provider.mjs'
 
@@ -357,6 +359,120 @@ test('parseSaveModels 两种写法都收，对象不能被丢掉', () => {
   // 非数组 / 缺字段一律给空数组，不抛
   assert.deepEqual(parseSaveModels(undefined), [])
   assert.deepEqual(parseSaveModels({}), [])
+})
+
+test('Fast 保留 GPT 普通档位、旧客户端未提交的开关及同槽位参数', () => {
+  const config = {}
+  const id = 'gpt-6.1-sol'
+  const save = (model) => upsertProvider(config, { id: 'p', models: [model] })
+  const variants = () => config.provider.p.models[id].variants
+  save({ id, fast: true })
+  for (const effort of ['low', 'medium', 'high', 'xhigh', 'max']) {
+    assert.deepEqual(variants()[effort], { reasoningEffort: effort })
+    assert.deepEqual(variants()[`workbench-fast-${effort}`], { reasoningEffort: effort, service_tier: 'fast' })
+  }
+  variants().fast = { body: { service_tier: 'fast', other: 1 } }
+  save(id)
+  save({ id, fast: true })
+  assert.deepEqual(variants().fast, { body: { service_tier: 'fast', other: 1 } })
+  save({ id, fast: false })
+  assert.deepEqual(variants().fast, { body: { other: 1 } })
+})
+
+test('开发服务快速接口完整读取请求并写入指定模型', async () => {
+  const env = await makeHome()
+  try {
+    await writeFile(env.file, JSON.stringify({ provider: { p: { models: { 'gpt-test': {} } } } }))
+    let handler
+    localProviderPlugin().configureServer({ middlewares: { use(fn) { handler = fn } } })
+    const response = await new Promise((resolve, reject) => {
+      const req = Readable.from([Buffer.from(JSON.stringify({ providerID: 'p', modelID: 'gpt-test', effort: 'high' }))])
+      req.url = '/local/provider/speed'
+      req.method = 'POST'
+      handler(req, { setHeader() {}, end(body) { resolve({ status: this.statusCode, body }) } }, reject)
+    })
+    assert.equal(response.status, 200, response.body)
+    const disk = JSON.parse(await readFile(env.file, 'utf8'))
+    assert.equal(disk.provider.p.models['gpt-test'].variants['workbench-fast-high'].reasoningEffort, 'high')
+  } finally {
+    env.restore()
+    await rm(env.home, { recursive: true, force: true })
+  }
+})
+
+test('快速组合保留所选思考强度，更新托管参数且不覆盖手写组合', () => {
+  const config = { provider: { p: { models: { 'gpt-test': { variants: {
+    high: { reasoningEffort: 'high', body: { reasoning: { effort: 'high' } } },
+    fast: { service_tier: 'fast', reasoningEffort: 'low', body: { reasoning: { effort: 'low' } } },
+    'high-fast': { custom: true },
+  } } } } } }
+  const save = () => upsertProvider(config, { id: 'p', models: [{ id: 'gpt-test', fast: true }] })
+  save()
+  let variants = config.provider.p.models['gpt-test'].variants
+  assert.equal(variants['workbench-fast-high'].reasoningEffort, 'high')
+  assert.equal(variants['workbench-fast-high'].body.reasoning.effort, 'high')
+  variants.high.reasoningEffort = 'xhigh'
+  save()
+  variants = config.provider.p.models['gpt-test'].variants
+  assert.equal(variants['workbench-fast-high'].reasoningEffort, 'xhigh')
+  assert.deepEqual(variants['high-fast'], { custom: true })
+})
+
+test('Fast 开关写入 variants.fast，关掉时保留用户自己的档位', async () => {
+  const env = await makeHome()
+  try {
+    await writeFile(
+      env.file,
+      JSON.stringify(
+        {
+          provider: {
+            relay: {
+              name: 'Relay',
+              options: { baseURL: 'https://relay/v1', apiKey: 'sk-1234567890abcdef' },
+              models: { 'gpt-6.1-sol': { name: 'GPT', variants: { high: { reasoningEffort: 'high' } } } },
+            },
+          },
+        },
+        null,
+        2,
+      ),
+      'utf8',
+    )
+    const on = [
+      { id: 'gpt-6.1-sol', name: 'GPT', context: 500000, output: 0, fast: true },
+    ]
+    saveConfig((config) =>
+      upsertProvider(config, {
+        id: 'relay',
+        name: 'Relay',
+        baseURL: 'https://relay/v1',
+        apiKey: 'sk-1234567890abcdef',
+        models: on,
+      }),
+    )
+    let disk = JSON.parse(await readFile(env.file, 'utf8'))
+    let variants = disk.provider.relay.models['gpt-6.1-sol'].variants
+    assert.equal(variants.fast.service_tier, 'fast')
+    assert.equal(variants.high.reasoningEffort, 'high')
+    assert.equal(readStatus().providers[0].models[0].fast, true)
+
+    saveConfig((config) =>
+      upsertProvider(config, {
+        id: 'relay',
+        name: 'Relay',
+        baseURL: 'https://relay/v1',
+        apiKey: 'sk-1234567890abcdef',
+        models: [{ id: 'gpt-6.1-sol', name: 'GPT', context: 500000, output: 0, fast: false }],
+      }),
+    )
+    disk = JSON.parse(await readFile(env.file, 'utf8'))
+    variants = disk.provider.relay.models['gpt-6.1-sol'].variants
+    assert.equal(variants.fast, undefined)
+    assert.equal(variants.high.reasoningEffort, 'high')
+  } finally {
+    env.restore()
+    await rm(env.home, { recursive: true, force: true })
+  }
 })
 
 test('保存对象数组时上下文与输出要落盘成 limit', async () => {

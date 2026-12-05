@@ -57,7 +57,7 @@ export type AppContextValue = {
   // 工作区
   projects: Project[]
   root: string
-  applyRoot: (input: string, opts?: { persist?: boolean }) => void
+  applyRoot: (input: string, opts?: { persist?: boolean }) => boolean
   forgetProject: (path: string) => void
   pickFolder: () => void
 
