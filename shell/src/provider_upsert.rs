@@ -75,6 +75,58 @@ pub(crate) fn upsert_provider(
     api_key: &str,
     models: &[ModelSpec],
 ) -> Result<(), String> {
+    upsert_provider_with_headers(map, id, name, base_url, api_key, models, &Map::new())
+}
+
+/// 把 `{{key}}` 换成真实 key：预设只声明一次头，key 仍只从表单来。
+fn resolve_header(value: &str, api_key: &str) -> String {
+    value.replace("{{key}}", api_key)
+}
+
+/// 校验并取出请求头。
+///
+/// 拒绝控制字符：自定义头会原样写进 `opencode.json` 再随请求发出，
+/// 里面混进 `\r\n` 等于让调用方能注入任意头。
+pub(crate) fn normalize_headers(value: Option<&Value>) -> Result<Map<String, Value>, String> {
+    let Some(value) = value else {
+        return Ok(Map::new());
+    };
+    let Some(map) = value.as_object() else {
+        return Err("headers 必须是对象".to_string());
+    };
+    let mut out = Map::new();
+    for (key, item) in map {
+        let name = key.trim();
+        if name.is_empty() {
+            return Err("header 名不能为空".to_string());
+        }
+        if name.chars().any(|c| c.is_control() || c == ' ') {
+            return Err(format!("header 名不合法：{name}"));
+        }
+        let Some(text) = item.as_str() else {
+            return Err(format!("header {name} 的值必须是字符串"));
+        };
+        if text.chars().any(|c| c == '\r' || c == '\n' || c.is_control()) {
+            return Err(format!("header {name} 的值不能换行或含控制字符"));
+        }
+        out.insert(name.to_string(), Value::String(text.to_string()));
+    }
+    Ok(out)
+}
+
+/// 同 `upsert_provider`，额外写入预设要求的请求头（`options.headers`）。
+///
+/// 只覆盖传入的键，磁盘上已有的其它头原样保留；这样用户手调的
+/// `x-org`、`anthropic-beta` 之类不会被一次保存清掉。
+pub(crate) fn upsert_provider_with_headers(
+    map: &mut Map<String, Value>,
+    id: &str,
+    name: &str,
+    base_url: &str,
+    api_key: &str,
+    models: &[ModelSpec],
+    headers: &Map<String, Value>,
+) -> Result<(), String> {
     // 走梯子的两个上游在磁盘上记成本地转发地址（界面与账号同步仍是真地址）。
     let base_url = crate::relay::to_local(base_url, crate::relay::port());
     // WorkBuddy 的本机转发地址带着「它属于哪台电脑」：端口、/u/<设备id>、转发密钥。
@@ -209,6 +261,28 @@ pub(crate) fn upsert_provider(
         .unwrap_or_default();
     options.insert("baseURL".to_string(), Value::String(base_url.to_string()));
     options.insert("apiKey".to_string(), Value::String(api_key.to_string()));
+    // 预设要求的请求头：只覆盖同名键，其余保留。
+    if !headers.is_empty() {
+        let mut merged = options
+            .get("headers")
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default();
+        for (key, value) in headers {
+            let key = key.trim();
+            let Some(text) = value.as_str() else { continue };
+            if key.is_empty() {
+                continue;
+            }
+            merged.insert(
+                key.to_string(),
+                Value::String(resolve_header(text, &api_key)),
+            );
+        }
+        if !merged.is_empty() {
+            options.insert("headers".to_string(), Value::Object(merged));
+        }
+    }
 
     // 以旧条目为底，保留 provider 级未知字段（env / blacklist / whitelist / doc…）
     // 与用户自定义的 npm；我们只覆盖 name / options / models 三个键。

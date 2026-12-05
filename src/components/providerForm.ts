@@ -31,6 +31,7 @@ import {
 // 拆分对调用方无感。
 export {
   MAGPIE_BASE_URL,
+  DEEPAI_BASE_URL,
   OPENCODE_FREE_BASE_URL,
   OPENCODE_FREE_KEY,
   OPENCODE_GO_BASE_URL,
@@ -56,6 +57,12 @@ export type FormState = {
   picked: string[]
   /** 拉模型后只留哪些（`'free'` = 只留免费对话模型；空串 = 全部） */
   filter: ModelFilter
+  /**
+   * 预设要求的请求头（模板，`{{key}}` 由外壳替换成真实 key）。
+   *
+   * 不显示在界面上：它跟着预设走，用户只填一次 key。
+   */
+  headers?: Record<string, string>
 }
 
 export const EMPTY_FORM: FormState = {
@@ -108,6 +115,7 @@ export function presetForm(preset: ProviderPreset): FormState {
     models: [],
     picked: [],
     filter: preset.filter ?? '',
+    headers: preset.headers ? { ...preset.headers } : undefined,
   }
 }
 
@@ -132,9 +140,14 @@ export type ProviderLike = {
   baseURL: string
   keyMasked: string
   models: ProviderModelLike[]
+  /** 配置里已有的请求头（status 目前不回，占位给以后的来源） */
+  headers?: Record<string, string>
 }
 
 export function formFromProvider(info: ProviderLike): FormState {
+  // 预设的请求头按地址反查（status 不回 headers，避免把 api-key 头里的真 key 再吐一遍）；
+  // 以后如果 status 带回来了，优先用配置里的那份。
+  const presetHeaders = info.headers ?? presetForBaseURL(info.baseURL)?.headers
   return {
     id: info.id,
     name: info.name,
@@ -152,6 +165,7 @@ export function formFromProvider(info: ProviderLike): FormState {
     picked: info.models.map((model) => model.id),
     // 重新打开免费池条目时要继续只显示免费模型——按地址认，不依赖 id 命名
     filter: presetForBaseURL(info.baseURL)?.filter ?? '',
+    headers: presetHeaders ? { ...presetHeaders } : undefined,
   }
 }
 
@@ -168,6 +182,20 @@ export function toDraft(form: FormState): ProviderDraft {
 /** 能不能点「获取模型」：至少得有地址和 key（掩码也算有）。 */
 export function canFetchModels(form: FormState): boolean {
   return Boolean(form.baseURL.trim() && form.apiKey.trim())
+}
+
+/**
+ * 保存时要带的请求头。
+ *
+ * 只在当前地址仍匹配某个声明了 headers 的预设时才带：
+ * 用户先点 DeepAI 预设、又把地址改成别家时，不能把 DeepAI 的 api-key 头
+ * 一起写给那个新地址。
+ */
+export function headersForSave(form: FormState): Record<string, string> | undefined {
+  if (!form.headers) return undefined
+  const preset = presetForBaseURL(form.baseURL)
+  if (!preset?.headers) return undefined
+  return { ...(form.headers ?? preset.headers) }
 }
 
 /** 能不能点「保存」：草稿合法 + 至少勾一个模型。 */

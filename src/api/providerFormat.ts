@@ -89,6 +89,12 @@ export function normalizeBaseURL(raw: string): string {
   url.hash = ''
 
   let path = url.pathname.replace(/\/+$/, '')
+  // DeepAI Code 的模型网关只认 `/deepai_code/chat/completions`；
+  // 再补 `/v1` 会返回上游的 HTML 404，所以这个地址原样保留。
+  const host = url.host.toLowerCase()
+  if ((host === 'api2.deepai.org' || host === 'api.deepai.org') && /\/deepai_code$/.test(path)) {
+    return `${url.origin}${path}`
+  }
   // 已经带版本段就原样（`/v1` / `/v2` / `/v1beta` / `/openai/v1`）。
   // 另外要认 `/v1beta/openai`（Gemini）：版本段后面还有固定后缀，
   // 只按「末尾是版本号」判断会误补成 `/v1beta/openai/v1`。

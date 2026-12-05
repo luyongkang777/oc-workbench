@@ -105,6 +105,7 @@ async function handle(req, res) {
         name: entry?.name || id,
         baseURL,
         apiKey,
+        headers: entry?.options?.headers && typeof entry.options.headers === 'object' ? entry.options.headers : {},
         models: Object.entries(entry?.models || {}).map(([key, item]) => ({
           id: key,
           name: item?.name || key,
@@ -147,7 +148,14 @@ async function handle(req, res) {
     if (/\s/.test(apiKey)) throw httpError(400, 'API Key 里不能有空格或换行')
     const models = parseSaveModels(map.models)
     saveConfig((config) =>
-      upsertProvider(config, { id, name: String(map.name ?? '').trim() || id, baseURL, apiKey, models }),
+      upsertProvider(config, {
+        id,
+        name: String(map.name ?? '').trim() || id,
+        baseURL,
+        apiKey,
+        models,
+        headers: map.headers,
+      }),
     )
     sendJson(res, 200, { ...readStatus(), saved: id })
     return
@@ -192,6 +200,7 @@ async function handle(req, res) {
         baseURL,
         apiKey,
         models: Array.isArray(raw.models) ? raw.models : [],
+        headers: raw.headers,
       })
     }
 

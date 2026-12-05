@@ -19,6 +19,7 @@ import magpieIcon from '../assets/providers/magpie.svg'
 import opencodeIcon from '../assets/providers/opencode.svg'
 import workbuddyIcon from '../assets/providers/workbuddy.png'
 import maxiIcon from '../assets/providers/maxi.png'
+import deepaiIcon from '../assets/providers/deepai.svg'
 import type { ProviderPreset } from './providerForm'
 
 export const PRESET_ICONS: Record<ProviderPreset['icon'], string> = {
@@ -29,4 +30,5 @@ export const PRESET_ICONS: Record<ProviderPreset['icon'], string> = {
   magpie: magpieIcon,
   workbuddy: workbuddyIcon,
   maxi: maxiIcon,
+  deepai: deepaiIcon,
 }

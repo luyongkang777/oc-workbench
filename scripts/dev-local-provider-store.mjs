@@ -245,11 +245,30 @@ export function saveConfig(mutate) {
   return next
 }
 
-export function upsertProvider(config, { id, name, baseURL, apiKey, models }) {
+/** 校验请求头并把 `{{key}}` 换成真实 key（与 Rust 的 normalize_headers 同口径）。 */
+function normalizeHeaders(headers, apiKey) {
+  if (headers === undefined) return null
+  if (!headers || typeof headers !== 'object' || Array.isArray(headers)) {
+    throw httpError(400, 'headers 必须是对象')
+  }
+  const out = {}
+  for (const [rawKey, rawValue] of Object.entries(headers)) {
+    const key = String(rawKey).trim()
+    if (!key) throw httpError(400, 'header 名不能为空')
+    if (/[\u0000-\u001f\u007f ]/.test(key)) throw httpError(400, `header 名不合法：${key}`)
+    if (typeof rawValue !== 'string') throw httpError(400, `header ${key} 的值必须是字符串`)
+    if (/[\u0000-\u001f\u007f]/.test(rawValue)) throw httpError(400, `header ${key} 的值不能换行或含控制字符`)
+    out[key] = rawValue.replaceAll('{{key}}', apiKey)
+  }
+  return out
+}
+
+export function upsertProvider(config, { id, name, baseURL, apiKey, models, headers }) {
   if (!config.provider || typeof config.provider !== 'object' || Array.isArray(config.provider)) {
     if (config.provider !== undefined) throw httpError(400, '配置里的 provider 不是对象，已放弃写入')
     config.provider = {}
   }
+  const extraHeaders = normalizeHeaders(headers, apiKey)
   const raw = config.provider[id]
   const previous = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}
   const previousModels = previous.models || {}
@@ -285,7 +304,14 @@ export function upsertProvider(config, { id, name, baseURL, apiKey, models }) {
     ...previous,
     name: name || id,
     npm: previous.npm || '@ai-sdk/openai-compatible',
-    options: { ...previousOptions, baseURL, apiKey },
+    options: {
+      ...previousOptions,
+      baseURL,
+      apiKey,
+      ...(extraHeaders && Object.keys(extraHeaders).length > 0
+        ? { headers: { ...(previousOptions.headers || {}), ...extraHeaders } }
+        : {}),
+    },
     models: nextModels,
   }
 }

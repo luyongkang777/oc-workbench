@@ -18,6 +18,7 @@ import {
   canSave,
   EMPTY_FORM,
   formFromProvider,
+  headersForSave,
   presetForm,
   saveBlockReason,
   setPickedAll,
@@ -230,6 +231,7 @@ export function useProviderPanel(open: boolean, root = ''): ProviderController {
         },
         // 名字统一成「模型名 (商家名)」，并带上上下文/输出上限
         toSaveModels(form, providerName),
+        headersForSave(form),
       )
       if (!alive.current) return
       setStatus(fresh)

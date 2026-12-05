@@ -2,11 +2,11 @@
 //!
 //! 从 `provider.rs` 拆出来：导出/批量写入是「整份账号配置」的事，和单条 provider 的增删改分开。
 
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 use tiny_http::Request;
 
 use crate::provider_store::{config_path, read_config, save_config};
-use crate::provider_upsert::upsert_provider;
+use crate::provider_upsert::upsert_provider_with_headers;
 use crate::provider::{parse_models, read_json};
 
 pub(crate) fn export_json() -> Value {
@@ -57,6 +57,11 @@ pub(crate) fn export_json() -> Value {
                 "name": entry.get("name").and_then(Value::as_str).unwrap_or(id),
                 "baseURL": crate::relay::to_upstream(base_url),
                 "apiKey": api_key,
+                // 账号同步要带上自定义头（DeepAI 只认 api-key 头，丢了就变「请登录」）
+                "headers": options
+                    .and_then(|options| options.get("headers"))
+                    .cloned()
+                    .unwrap_or_else(|| json!({})),
                 "models": models,
             }));
         }
@@ -96,8 +101,14 @@ pub(crate) fn apply_endpoint(request: Request) {
     }
 
     // 先整体校验，再动磁盘：任何一条不合法就一条都不写
-    let mut prepared: Vec<(String, String, String, String, Vec<crate::provider_store::ModelSpec>)> =
-        Vec::new();
+    let mut prepared: Vec<(
+        String,
+        String,
+        String,
+        String,
+        Vec<crate::provider_store::ModelSpec>,
+        Map<String, Value>,
+    )> = Vec::new();
     for item in &providers {
         let Some(entry) = item.as_object() else {
             let _ = crate::server::json_error(request, 400, "providers 里每项必须是对象");
@@ -139,12 +150,20 @@ pub(crate) fn apply_endpoint(request: Request) {
             .unwrap_or(&id)
             .trim()
             .to_string();
+        let headers = match crate::provider_upsert::normalize_headers(entry.get("headers")) {
+            Ok(headers) => headers,
+            Err(error) => {
+                let _ = crate::server::json_error(request, 400, &format!("{id}: {error}"));
+                return;
+            }
+        };
         prepared.push((
             id,
             name,
             base_url,
             api_key,
             parse_models(entry.get("models")),
+            headers,
         ));
     }
 
@@ -153,8 +172,8 @@ pub(crate) fn apply_endpoint(request: Request) {
         return;
     };
     let result = save_config(&path, |config| {
-        for (id, name, base_url, api_key, models) in &prepared {
-            upsert_provider(config, id, name, base_url, api_key, models)?;
+        for (id, name, base_url, api_key, models, headers) in &prepared {
+            upsert_provider_with_headers(config, id, name, base_url, api_key, models, headers)?;
         }
         if !model.is_empty() {
             // 换一台电脑时，云端默认模型可能指向本机没有的 provider（比如只在那台机器上配的）。

@@ -257,6 +257,53 @@ use std::path::PathBuf;
     }
 
     #[test]
+    fn upsert_writes_headers_and_resolves_key_placeholder() {
+        let dir = temp_dir("headers");
+        let path = dir.join("opencode.json");
+        fs::write(
+            &path,
+            r#"{"provider":{"x":{"name":"X","options":{"baseURL":"https://x/v1","apiKey":"sk-1","headers":{"x-keep":"1","api-key":"old"}}}}}"#,
+        )
+        .unwrap();
+        let mut provided = Map::new();
+        provided.insert("api-key".into(), json!("{{key}}"));
+        provided.insert("X-DeepAI-Code-Theos".into(), json!("8"));
+        let saved = save_config(&path, |config| {
+            upsert_provider_with_headers(
+                config,
+                "x",
+                "X",
+                "https://x/v1",
+                "sk-real-key",
+                &[spec("m", 0, 0)],
+                &provided,
+            )
+        })
+        .unwrap();
+        let headers = &saved["provider"]["x"]["options"]["headers"];
+        assert_eq!(headers["api-key"], "sk-real-key", "{{key}} 要换成真实 key");
+        assert_eq!(headers["X-DeepAI-Code-Theos"], "8");
+        assert_eq!(headers["x-keep"], "1", "未传入的头要保留");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn normalize_headers_rejects_control_characters() {
+        let mut bad = Map::new();
+        bad.insert("x".into(), json!("a\r\nInjected: 1"));
+        assert!(normalize_headers(Some(&Value::Object(bad))).is_err());
+        let mut bad_name = Map::new();
+        bad_name.insert("bad name".into(), json!("v"));
+        assert!(normalize_headers(Some(&Value::Object(bad_name))).is_err());
+        let mut ok = Map::new();
+        ok.insert("api-key".into(), json!("{{key}}"));
+        assert_eq!(
+            normalize_headers(Some(&Value::Object(ok))).unwrap()["api-key"],
+            "{{key}}"
+        );
+    }
+
+    #[test]
     fn upsert_fills_workbuddy_variants_but_leaves_hy3_alone() {
         let dir = temp_dir("wb-variants");
         let path = dir.join("opencode.json");

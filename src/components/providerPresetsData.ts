@@ -28,11 +28,27 @@ export const OPENCODE_FREE_KEY = 'public'
 /** Magpie 网关地址：本机固定端口，OpenAI 兼容层挂在 `/v1` 下。 */
 export const MAGPIE_BASE_URL = 'http://127.0.0.1:3425/v1'
 
+/**
+ * DeepAI 账号直连地址。
+ *
+ * 用的是 DeepAI Code 的模型网关（OpenAI 兼容），只认 `api-key` 请求头；
+ * `X-DeepAI-Code-Theos: 8` 是车道版本号，写成别的值会被上游判成 426。
+ */
+export const DEEPAI_BASE_URL = 'https://api2.deepai.org/deepai_code'
+
 export type ProviderPreset = {
   id: string
   name: string
   baseURL: string
-  icon: 'deepseek' | 'gemini' | 'opencode' | 'commandcode' | 'magpie' | 'workbuddy' | 'maxi'
+  icon: 'deepseek' | 'gemini' | 'opencode' | 'commandcode' | 'magpie' | 'workbuddy' | 'maxi' | 'deepai'
+  /**
+   * 预设自带的请求头。
+   *
+   * 值里的 `{{key}}` 在写入时由外壳替换成该 provider 的真实 apiKey：
+   * DeepAI 这类上游只认 `api-key` 头，不认 `Authorization: Bearer`，
+   * 而 key 仍然只从表单那一处来，不再让用户手填第二遍。
+   */
+  headers?: Record<string, string>
   /**
    * 预设自带的默认 key。
    *
@@ -138,6 +154,15 @@ export const PRESETS: ProviderPreset[] = [
     icon: 'magpie',
     apiKey: 'magpie',
   },
+  {
+    // id 不能叫 `deepai`：那是 DeepAI Code 自己的 provider 名，
+    // 会和内置目录合并，勾选失效（与 deepseek / opencode 同一个坑）。
+    id: 'deepai-account',
+    name: 'DeepAI 账号直连',
+    baseURL: DEEPAI_BASE_URL,
+    icon: 'deepai',
+    headers: { 'api-key': '{{key}}', 'X-DeepAI-Code-Theos': '8' },
+  },
 ]
 
 /** 按 id 取预设。 */
@@ -189,6 +214,8 @@ export function presetForBaseURL(raw: string): ProviderPreset | null {
     'generativelanguage.googleapis.com': 'gemini-official',
     'api.commandcode.ai': 'command-code',
     'commandcode.ai': 'command-code',
+    'api2.deepai.org': 'deepai-account',
+    'api.deepai.org': 'deepai-account',
     '127.0.0.1:3425': 'magpie',
     'localhost:3425': 'magpie',
   }

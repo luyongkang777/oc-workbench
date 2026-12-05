@@ -7,7 +7,7 @@ use tiny_http::Request;
 
 use crate::provider::{is_masked, read_json, read_key_for, status_json};
 use crate::provider_store::{config_path, save_config};
-use crate::provider_upsert::{remove_provider, upsert_provider};
+use crate::provider_upsert::remove_provider;
 
 /// 顶栏开启快速时只补目标模型的档位，不重写整个 provider 或密钥。
 pub(crate) fn speed_endpoint(request: Request) {
@@ -93,13 +93,28 @@ pub(crate) fn save_endpoint(request: Request) {
     }
 
     let models = parse_models(map.get("models"));
+    let headers = match crate::provider_upsert::normalize_headers(map.get("headers")) {
+        Ok(headers) => headers,
+        Err(error) => {
+            let _ = crate::server::json_error(request, 400, &error);
+            return;
+        }
+    };
 
     let Some(path) = config_path(None) else {
         let _ = crate::server::json_error(request, 500, "找不到 opencode.json 的位置");
         return;
     };
     let result = save_config(&path, |config| {
-        upsert_provider(config, &id, &name, &base_url, &api_key, &models)
+        crate::provider_upsert::upsert_provider_with_headers(
+            config,
+            &id,
+            &name,
+            &base_url,
+            &api_key,
+            &models,
+            &headers,
+        )
     });
 
     match result {

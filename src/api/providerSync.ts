@@ -18,6 +18,8 @@ export type SyncProvider = {
   baseURL: string
   apiKey: string
   models: SaveModel[]
+  /** 预设要求的请求头（`{{key}}` 在写入时替换成该 provider 的真实 key）。 */
+  headers?: Record<string, string>
 }
 
 export type SyncProfile = {
@@ -96,6 +98,7 @@ export async function buildLocalProfile(): Promise<SyncProfile> {
       name: string
       baseURL: string
       apiKey: string
+      headers?: Record<string, string>
       models: Array<{ id: string; name: string; context: number; output: number; fast?: boolean }>
     }>
   }>('/local/provider/export', undefined, 20_000)
@@ -107,6 +110,7 @@ export async function buildLocalProfile(): Promise<SyncProfile> {
       name: item.name,
       baseURL: item.baseURL,
       apiKey: item.apiKey,
+      ...(item.headers && Object.keys(item.headers).length > 0 ? { headers: item.headers } : {}),
       models: (item.models ?? []).map((model) => ({
         id: model.id,
         name: model.name,

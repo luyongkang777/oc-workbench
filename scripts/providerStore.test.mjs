@@ -113,6 +113,73 @@ test('覆盖 provider 时保留用户手调的 options', async () => {
   }
 })
 
+test('写入预设请求头：{{key}} 换成真 key，未传入的头保留', async () => {
+  const env = await makeHome()
+  try {
+    await writeFile(
+      env.file,
+      JSON.stringify(
+        {
+          provider: {
+            x: {
+              name: 'X',
+              options: { baseURL: 'https://old/v1', apiKey: 'sk-old1234567890', headers: { 'x-keep': '1', 'api-key': 'old' } },
+              models: { m: { name: 'm' } },
+            },
+          },
+        },
+        null,
+        2,
+      ),
+      'utf8',
+    )
+    saveConfig((config) =>
+      upsertProvider(config, {
+        id: 'x',
+        name: 'X',
+        baseURL: 'https://new/v1',
+        apiKey: 'sk-new1234567890',
+        models: ['m'],
+        headers: { 'api-key': '{{key}}', 'X-DeepAI-Code-Theos': '8' },
+      }),
+    )
+
+    const headers = JSON.parse(await readFile(env.file, 'utf8')).provider.x.options.headers
+    assert.equal(headers['api-key'], 'sk-new1234567890')
+    assert.equal(headers['X-DeepAI-Code-Theos'], '8')
+    assert.equal(headers['x-keep'], '1')
+  } finally {
+    env.restore()
+    await rm(env.home, { recursive: true, force: true })
+  }
+})
+
+test('请求头里的换行必须拒写', async () => {
+  const env = await makeHome()
+  try {
+    await writeFile(env.file, JSON.stringify({ provider: {} }, null, 2), 'utf8')
+    assert.throws(
+      () =>
+        saveConfig((config) =>
+          upsertProvider(config, {
+            id: 'x',
+            name: 'X',
+            baseURL: 'https://x/v1',
+            apiKey: 'sk-1234567890abcdef',
+            models: [],
+            headers: { 'x-bad': 'a\r\nInjected: 1' },
+          }),
+        ),
+      /控制字符|换行/,
+    )
+    const disk = JSON.parse(await readFile(env.file, 'utf8'))
+    assert.equal(disk.provider.x, undefined, '被拒的写入不能落盘')
+  } finally {
+    env.restore()
+    await rm(env.home, { recursive: true, force: true })
+  }
+})
+
 test('status 不回显明文 key', async () => {
   const env = await makeHome()
   try {

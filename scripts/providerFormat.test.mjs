@@ -26,6 +26,15 @@ test('域名根自动补 /v1，已带版本段的不重复补', () => {
   assert.equal(normalizeBaseURL('https://api.deepseek.com/'), 'https://api.deepseek.com/v1')
   assert.equal(normalizeBaseURL('https://api.deepseek.com/v1'), 'https://api.deepseek.com/v1')
   assert.equal(normalizeBaseURL('https://api.deepseek.com/v1///'), 'https://api.deepseek.com/v1')
+  // DeepAI 的模型网关不接受再补 /v1（会返回 HTML 404）
+  assert.equal(
+    normalizeBaseURL('https://api2.deepai.org/deepai_code'),
+    'https://api2.deepai.org/deepai_code',
+  )
+  assert.equal(
+    normalizeBaseURL('https://api2.deepai.org/deepai_code/'),
+    'https://api2.deepai.org/deepai_code',
+  )
   // 中转站常见的多段前缀
   assert.equal(normalizeBaseURL('https://x.com/openai/v1'), 'https://x.com/openai/v1')
   assert.equal(normalizeBaseURL('https://x.com/openai'), 'https://x.com/openai/v1')

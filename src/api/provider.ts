@@ -76,10 +76,15 @@ export async function fetchProviderModels(
   return enrichModelMetadata(data.models ?? [], draft.baseURL)
 }
 
-/** 保存一条 provider（新增或覆盖同 id）。 */
+/** 保存一条 provider（新增或覆盖同 id）。
+ *
+ * `headers` 是预设要求的请求头（值里的 `{{key}}` 由外壳替换成真实 key）；
+ * 上游只认自定义头、不认 Bearer 时必须带。
+ */
 export async function saveProvider(
   draft: ProviderDraft,
   models: SaveModel[],
+  headers?: Record<string, string>,
 ): Promise<ProviderStatus> {
   return localRequest<ProviderStatus>('/local/provider/save', undefined, 30_000, {
     method: 'POST',
@@ -90,6 +95,7 @@ export async function saveProvider(
       baseURL: normalizeBaseURL(draft.baseURL) || draft.baseURL,
       apiKey: draft.apiKey.trim(),
       models,
+      ...(headers && Object.keys(headers).length > 0 ? { headers } : {}),
     }),
   })
 }

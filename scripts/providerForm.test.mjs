@@ -21,6 +21,7 @@ import {
   EMPTY_FORM,
   formFromProvider,
   GEMINI_WEB_PRESET,
+  headersForSave,
   inferContext,
   LONG_CONTEXT,
   OPENCODE_FREE_BASE_URL,
@@ -53,7 +54,7 @@ const OPTIONS = [
   { id: 'deepseek/deepseek-v4-flash', name: 'DeepSeek V4 Flash', context: 128_000, output: 8_192 },
 ]
 
-test('预设：六个 ID 都避开 opencode 内置名', () => {
+test('预设：ID 都避开 opencode 内置名', () => {
   assert.deepEqual(PRESETS.map((item) => item.id), [
     'deepseek-official',
     'gemini-official',
@@ -61,6 +62,7 @@ test('预设：六个 ID 都避开 opencode 内置名', () => {
     'opencode-free',
     'command-code',
     'magpie',
+    'deepai-account',
   ])
   const form = presetForm(PRESETS[0])
   assert.equal(form.id, 'deepseek-official')
@@ -88,6 +90,12 @@ test('预设：六个 ID 都避开 opencode 内置名', () => {
   assert.notEqual(free?.baseURL, go?.baseURL)
   assert.equal(presetForm(free).filter, 'free')
   assert.equal(presetForm(go).filter, '')
+  // DeepAI 只认 api-key 头：预设要自带模板，key 由外壳在写入时替换
+  const deepai = PRESETS.find((item) => item.id === 'deepai-account')
+  assert.equal(deepai?.baseURL, 'https://api2.deepai.org/deepai_code')
+  assert.equal(deepai?.icon, 'deepai')
+  assert.deepEqual(deepai?.headers, { 'api-key': '{{key}}', 'X-DeepAI-Code-Theos': '8' })
+  assert.deepEqual(presetForm(deepai).headers, { 'api-key': '{{key}}', 'X-DeepAI-Code-Theos': '8' })
 })
 
 test('从配置读出来的 provider：模型带上下文，key 用掩码', () => {
@@ -281,7 +289,31 @@ test('按地址反查预设图标', () => {
   assert.equal(presetForBaseURL('http://127.0.0.1:17800/local/relay/abc123/go')?.id, 'opencode-zen')
   assert.equal(presetForBaseURL('http://127.0.0.1:17800/u/x/local/relay/abc123/cc')?.id, 'command-code')
   assert.equal(presetForBaseURL('http://localhost:3425/v1')?.id, 'magpie')
+  assert.equal(presetForBaseURL('https://api2.deepai.org/deepai_code')?.id, 'deepai-account')
   assert.equal(presetForBaseURL('https://my-proxy.example.com/v1'), null)
+})
+
+test('DeepAI 条目重新打开时带回首部模板（key 仍是掩码）', () => {
+  const form = formFromProvider({
+    id: 'deepai-account',
+    name: 'DeepAI 账号直连',
+    baseURL: 'https://api2.deepai.org/deepai_code',
+    keyMasked: '3cf0…2944',
+    models: [{ id: 'claude-haiku-5-5', name: 'Claude Haiku 5.5', context: 320_000, output: 131_072 }],
+  })
+  assert.deepEqual(form.headers, { 'api-key': '{{key}}', 'X-DeepAI-Code-Theos': '8' })
+  assert.equal(form.apiKey, '3cf0…2944')
+})
+
+test('保存头只在地址仍匹配 DeepAI 预设时才带', () => {
+  const deepai = presetForm(PRESETS.find((item) => item.id === 'deepai-account'))
+  assert.deepEqual(
+    headersForSave({ ...deepai, baseURL: 'https://api2.deepai.org/deepai_code' }),
+    { 'api-key': '{{key}}', 'X-DeepAI-Code-Theos': '8' },
+  )
+  // 点过预设后又把地址改成别家：不能把 DeepAI 的 api-key 头写给新地址
+  assert.equal(headersForSave({ ...deepai, baseURL: 'https://api.deepseek.com/v1' }), undefined)
+  assert.equal(headersForSave({ ...EMPTY_FORM, headers: { 'x-a': '1' } }), undefined)
 })
 
 test('Magpie 预设：地址指向本机网关，自带非空 key', () => {
