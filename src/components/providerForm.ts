@@ -107,13 +107,23 @@ export function inferContext(modelId: string): number {
 
 /** 预设 → 空表单（只填 id / 名称 / 地址 / key / 过滤模式）。 */
 export function presetForm(preset: ProviderPreset): FormState {
+  // 自带模型的预设直接铺进表单并全选：这类通道的 /models 不可用，
+  // 不铺的话用户点「获取模型」只会拿到错误，最后连保存都点不动。
+  const models: ModelOption[] = (preset.models ?? []).map((model) => ({
+    id: model.id,
+    name: model.name,
+    context: model.context,
+    output: model.output,
+    contextSource: 'catalog',
+    outputSource: 'catalog',
+  }))
   return {
     id: preset.id,
     name: preset.name,
     baseURL: preset.baseURL,
     apiKey: preset.apiKey ?? '',
-    models: [],
-    picked: [],
+    models,
+    picked: models.map((model) => model.id),
     filter: preset.filter ?? '',
     headers: preset.headers ? { ...preset.headers } : undefined,
   }

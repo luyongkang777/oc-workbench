@@ -50,6 +50,14 @@ export type ProviderPreset = {
    */
   headers?: Record<string, string>
   /**
+   * 预设自带的模型清单。
+   *
+   * 只给「上游不提供 `/models`」的通道用（DeepAI 的模型网关会直接回
+   * `Unsupported model operation`）。这里的 `context` / `output` 是该通道的
+   * 实际记账上限，不是模型原生窗口：写大了不会多出容量，只会把超限报错推到更晚。
+   */
+  models?: ReadonlyArray<{ id: string; name: string; context: number; output: number }>
+  /**
    * 预设自带的默认 key。
    *
    * 本地网关（Magpie）没有鉴权，Bearer 带什么都能过；免费池只认字面量 `public`。
@@ -162,6 +170,15 @@ export const PRESETS: ProviderPreset[] = [
     baseURL: DEEPAI_BASE_URL,
     icon: 'deepai',
     headers: { 'api-key': '{{key}}', 'X-DeepAI-Code-Theos': '8' },
+    // 上游 /models 不可用，模型与上限只能内置；数值取自 DeepAI 的模型目录，
+    // 其中 Haiku 5.5 只有 95k，别按其它模型的 320k 写。
+    models: [
+      { id: 'claude-haiku-5-5', name: 'Claude Haiku 5.5', context: 95_000, output: 64_000 },
+      { id: 'glm-5.3-flash', name: 'GLM 5.3 Flash', context: 320_000, output: 131_072 },
+      { id: 'qwen-3.8-flash', name: 'Qwen 3.8 Flash', context: 320_000, output: 128_000 },
+      { id: 'deepseek-v4.1-flash', name: 'DeepSeek V4.1 Flash 1017', context: 320_000, output: 131_072 },
+      { id: 'minimax-m3.1-flash', name: 'MiniMax M3.1 Flash', context: 320_000, output: 131_072 },
+    ],
   },
 ]
 

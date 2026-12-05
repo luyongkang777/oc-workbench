@@ -96,6 +96,17 @@ test('预设：ID 都避开 opencode 内置名', () => {
   assert.equal(deepai?.icon, 'deepai')
   assert.deepEqual(deepai?.headers, { 'api-key': '{{key}}', 'X-DeepAI-Code-Theos': '8' })
   assert.deepEqual(presetForm(deepai).headers, { 'api-key': '{{key}}', 'X-DeepAI-Code-Theos': '8' })
+  // 上游 /models 不可用：预设要自带模型，并默认全选，否则新装机器无法保存
+  const seeded = presetForm(deepai)
+  assert.equal(seeded.models.length, 5)
+  assert.deepEqual(seeded.picked, seeded.models.map((model) => model.id))
+  const haiku = seeded.models.find((model) => model.id === 'claude-haiku-5-5')
+  assert.deepEqual(
+    { context: haiku?.context, output: haiku?.output },
+    { context: 95_000, output: 64_000 },
+    'Haiku 5.5 的实际上限是 95k/64k，不能按 320k 写',
+  )
+  assert.equal(seeded.models.every((model) => model.contextSource === 'catalog'), true)
 })
 
 test('从配置读出来的 provider：模型带上下文，key 用掩码', () => {
