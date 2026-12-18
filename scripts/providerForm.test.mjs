@@ -5,6 +5,7 @@
 //   2. 模型名要带商家名（"DeepSeek V4.1 Flash (OpenCode Go)"）；
 //   3. 全选 / 取消全选 / 勾选这些按钮判定不卡死。
 import assert from 'node:assert/strict'
+import './providerLimitMigration.test.mjs'
 import './modelSpeed.test.mjs'
 import test from 'node:test'
 
@@ -53,6 +54,22 @@ const OPTIONS = [
   { id: 'claude-sonnet-5-5', name: 'Claude Sonnet 5.5', context: 1_000_000, output: 64_000 },
   { id: 'deepseek/deepseek-v4-flash', name: 'DeepSeek V4 Flash', context: 128_000, output: 8_192 },
 ]
+
+test('已有 DeepAI 条目读取后保存使用修正上限，不影响其它模型和 Fast', () => {
+  const info = {
+    id: 'deepai-account', name: 'DeepAI', baseURL: 'https://api2.deepai.org/deepai_code',
+    keyMasked: '****', models: [
+      { id: 'claude-haiku-5-5', context: 320000, output: 131072, fast: true },
+      { id: 'glm-5.3-flash', context: 320000, output: 131072 },
+    ],
+  }
+  const saved = toSaveModels(formFromProvider(info), info.name)
+  assert.equal(saved[0].context, 95000)
+  assert.equal(saved[0].output, 64000)
+  assert.equal(saved[0].fast, true)
+  assert.equal(saved[1].context, 320000)
+  assert.equal(info.models[0].context, 320000)
+})
 
 test('预设：ID 都避开 opencode 内置名', () => {
   assert.deepEqual(PRESETS.map((item) => item.id), [

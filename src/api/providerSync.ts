@@ -1,6 +1,7 @@
 import { getGatewayToken, getGatewayUrl, getGatewayUser } from './gateway'
 import type { SaveModel } from './provider'
 import { localRequest } from './client'
+import { migrateProviderLimits } from './providerLimitMigration'
 
 /**
  * 账号级配置同步：把「第三方 API 接入」里的 provider（含 SK、baseURL、模型/上下文）
@@ -111,7 +112,7 @@ export async function buildLocalProfile(): Promise<SyncProfile> {
       baseURL: item.baseURL,
       apiKey: item.apiKey,
       ...(item.headers && Object.keys(item.headers).length > 0 ? { headers: item.headers } : {}),
-      models: (item.models ?? []).map((model) => ({
+      models: migrateProviderLimits(item.baseURL, item.models ?? []).map((model) => ({
         id: model.id,
         name: model.name,
         context: model.context ?? 0,
@@ -126,7 +127,7 @@ export async function buildLocalProfile(): Promise<SyncProfile> {
 export async function applyProfile(profile: SyncProfile): Promise<{ applied: number }> {
   const providers = (profile.providers ?? []).filter(
     (item) => item?.id && item.baseURL && item.apiKey,
-  )
+  ).map((item) => ({ ...item, models: migrateProviderLimits(item.baseURL, item.models ?? []) }))
   const model = (profile.model ?? '').trim()
   if (providers.length === 0 && !model) return { applied: 0 }
   const data = await localRequest<{ applied?: number }>(

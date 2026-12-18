@@ -7,6 +7,7 @@ import {
   type ProviderDraft,
 } from '../api/providerFormat.ts'
 import { filterModels, type ModelFilter } from '../api/providerFree.ts'
+import { migrateProviderLimits } from '../api/providerLimitMigration.ts'
 import {
   PRESETS,
   presetById,
@@ -163,7 +164,7 @@ export function formFromProvider(info: ProviderLike): FormState {
     name: info.name,
     baseURL: info.baseURL,
     apiKey: info.keyMasked,
-    models: info.models.map((model) => ({
+    models: migrateProviderLimits(info.baseURL, info.models).map((model) => ({
       id: model.id,
       name: model.name || model.id,
       context: model.context || 0,
