@@ -15,10 +15,7 @@ use crate::auth::Backend;
 use crate::static_files::DIST;
 
 fn start_test_server(base: Option<String>, token: &str) -> u16 {
-    let backend = base.map(|base| Backend {
-        base,
-        cookie: String::new(),
-    });
+    let backend = base.map(|base| Backend::from_token(base, "test-token"));
     start(Ctx {
         backend: Arc::new(RwLock::new(backend)),
         token: token.to_string(),
@@ -288,6 +285,41 @@ fn reconnect_rejects_non_post() {
     );
 }
 
+/// 普通 API 和事件流都必须使用后台配对凭据，浏览器传过来的认证头不能覆盖它。
+#[test]
+fn proxy_injects_paired_auth_for_json_and_sse() {
+    let upstream = tiny_http::Server::http("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", upstream.server_addr());
+    let port = start_test_server(Some(base), "local-test");
+    let worker = thread::spawn(move || {
+        for (path, mime, body) in [
+            ("/api/info", "application/json", "{}"),
+            ("/api/event?cursor=1", "text/event-stream", "data: ok\n\n"),
+        ] {
+            let request = upstream.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+            assert_eq!(request.url(), path);
+            let header = |name: &'static str| request.headers().iter()
+                .find(|h| h.field.equiv(name)).map(|h| h.value.as_str());
+            assert_eq!(header("authorization"), Some("Basic b3BlbmNvZGU6dGVzdC10b2tlbg=="));
+            assert_eq!(header("cookie"), None);
+            assert_eq!(header("x-oc-token"), None);
+            let content_type = tiny_http::Header::from_bytes("content-type", mime).unwrap();
+            request.respond(tiny_http::Response::from_string(body).with_header(content_type)).unwrap();
+        }
+    });
+    let headers = [
+        ("x-oc-token", "local-test"),
+        ("authorization", "browser"),
+        ("cookie", "browser=1"),
+    ];
+    for (path, expected) in [("/api/info", "{}"), ("/api/event?cursor=1", "data: ok")] {
+        let response = raw_request(port, "GET", &format!("127.0.0.1:{port}"), path, &headers);
+        assert!(response.starts_with("HTTP/1.1 200") && response.contains(expected));
+        assert!(!response.to_ascii_lowercase().contains("authorization:"));
+    }
+    worker.join().unwrap();
+}
+
 /// 上游返回 40KB + 明确 Content-Length 时，代理必须原样保留长度（不能再变 chunked）。
 #[test]
 fn proxy_keeps_content_length_for_large_response() {
@@ -499,29 +531,25 @@ fn state_endpoint_reports_error_without_auth_attempt() {
 // 清了不该清的连接 → 正在用的请求全变 502；把活着的上游判死 → 反复 pair。
 
 fn backend(base: &str) -> Backend {
-    Backend {
-        base: base.to_string(),
-        cookie: "cookie".to_string(),
-    }
+    Backend::from_token(base.to_string(), "test-token")
 }
 
 /// 清连接只清「被判死的那一条」：期间已经换上的新连接不能被误伤。
 #[test]
-fn clear_backend_only_drops_the_matching_base() {
-    let state = Arc::new(RwLock::new(Some(backend("http://127.0.0.1:1111"))));
+fn clear_backend_only_drops_the_failed_pairing() {
+    let old = backend("http://127.0.0.1:1111");
+    let state = Arc::new(RwLock::new(Some(old.clone())));
+    let other = backend("http://127.0.0.1:2222");
+    assert!(!super::clear_backend(&state, &other));
 
-    // 判死的是另一条：不能动现在的连接
-    super::clear_backend(&state, Some("http://127.0.0.1:2222"));
-    assert!(state.read().unwrap().is_some(), "不该清掉别的连接");
-
-    // 判死的正是当前这条：清掉
-    super::clear_backend(&state, Some("http://127.0.0.1:1111"));
-    assert!(state.read().unwrap().is_none(), "同一条连接应被清掉");
-
-    // None = 无条件清（401 那种确定失效）
-    *state.write().unwrap() = Some(backend("http://127.0.0.1:3333"));
-    super::clear_backend(&state, None);
-    assert!(state.read().unwrap().is_none(), "None 应该无条件清");
+    // 同一服务手动重连成功后，先前请求的 401 或探活失败不能踢掉新连接。
+    let new = Backend::from_token(old.base.clone(), "renewed");
+    super::store_backend(&state, new.clone());
+    assert!(!super::clear_backend(&state, &old));
+    assert!(state.read().unwrap().as_ref().unwrap().same_pairing(&new));
+    assert!(super::clear_backend(&state, &new));
+    assert!(state.read().unwrap().is_none());
+    assert!(!super::clear_backend(&state, &new), "并发失败只触发一次重连");
 }
 
 /// 探活：没人监听 → 判死；端口在应答（哪怕只是一个 403）→ 还活着。
@@ -534,27 +562,17 @@ fn upstream_alive_distinguishes_dead_port_from_live_one() {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("占端口");
         listener.local_addr().expect("取端口").port()
     };
-    let dead_state = Arc::new(RwLock::new(Some(backend(&format!(
-        "http://127.0.0.1:{dead_port}"
-    )))));
     assert!(
-        !super::upstream_alive(&format!("http://127.0.0.1:{dead_port}"), &dead_state),
+        !super::upstream_alive(&backend(&format!("http://127.0.0.1:{dead_port}"))),
         "没人监听的端口必须判死"
     );
 
     // 起本地服务（/api/info 没有 token → 403）：有状态码说明端口活着
-    let token = "t-alive";
-    let port = start_test_server(None, token);
-    let base = format!("http://127.0.0.1:{port}");
-    let live_state = Arc::new(RwLock::new(Some(backend(&base))));
+    let port = start_test_server(None, "t-alive");
     assert!(
-        super::upstream_alive(&base, &live_state),
+        super::upstream_alive(&backend(&format!("http://127.0.0.1:{port}"))),
         "端口在应答就必须认为上游还活着"
     );
-
-    // 没有连接时谈不到探活：直接判死（调用方会去重新 discover）
-    let empty: Arc<RwLock<Option<Backend>>> = Arc::new(RwLock::new(None));
-    assert!(!super::upstream_alive(&base, &empty), "没有 cookie 时判死");
 }
 
 /// 固定端口必须真的绑上：远程访问整条链路（ssh -R -> 本机 17800 -> 网关 nginx）

@@ -1,10 +1,9 @@
-//! 找本地 opencode 服务，并拿到带认证的 cookie。
+//! 找本地 opencode 服务，使用 CLI 的一次性链接配对。
 //!
-//! 流程（实测 v2.2.5）：
+//! 流程：
 //!   1. `opencode service status` 打印服务地址，例如 http://127.0.0.1:28894
 //!   2. `opencode pair` 打印一次性配对链接 http://127.0.0.1:<port>/auth/connect/<code>
-//!   3. 用带 `Accept: text/html` 的 GET 打开链接 → 302 + Set-Cookie: opencode_session_<port>=<token>
-//!      （不带 text/html 只回 JSON token，那个 token 拿来当 Bearer 会 401）
+//!   3. 直接请求 JSON，配对令牌用作 Basic 认证的密码。新版的 HTML 跳转只给 /#pair=…。
 //!
 //! 命令定位（[`resolve_opencode`]）：先看 `OC_WORKBENCH_OPENCODE`，再用 `where` 走 PATH，
 //! 最后按已知安装位置逐个命中。**不能只靠 PATH**：opencode 常见装法是
@@ -28,6 +27,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{mpsc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
+
+mod pairing;
+pub use pairing::Backend;
 
 /// 环境变量：显式指定 opencode 可执行文件（路径或命令名）。
 pub const OPENCODE_ENV: &str = "OC_WORKBENCH_OPENCODE";
@@ -57,16 +59,6 @@ enum PipeKind {
 #[cfg(windows)]
 pub(crate) const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-/// 已连接的后端：上游地址 + 认证 cookie。
-///
-/// cookie 是凭据，不实现 `Debug`，也不进任何日志。
-#[derive(Clone)]
-pub struct Backend {
-    pub base: String,
-    pub cookie: String,
-}
-
-/// 把多行输出压成一行，并截到 limit 个字符（错误日志里够用即可）。
 /// 把一次性配对链接里的 code 打码：它会出现在错误串里，不能进日志或界面。
 fn redact(text: &str) -> String {
     const MARK: &str = "/auth/connect/";
@@ -85,6 +77,7 @@ fn redact(text: &str) -> String {
     out
 }
 
+/// 把多行输出压成一行，并截到 limit 个字符（错误日志里够用即可）。
 fn snippet(text: &str, limit: usize) -> String {
     let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
     let mut out: String = flat.chars().take(limit).collect();
@@ -847,25 +840,22 @@ fn find_base(text: &str) -> Option<String> {
     })
 }
 
-/// 从 `opencode pair` 的输出里找配对链接。优先回环地址那一条。
-///
-/// v2.3.0 一次会打印多条（回环 + 各网卡地址），取回环那条发请求最稳。
-fn find_link(text: &str) -> Option<String> {
-    let mut fallback: Option<String> = None;
-    for token in text.split_whitespace() {
-        let Some((host, port, path)) = split_url(token) else {
-            continue;
-        };
-        if !path.contains("/auth/connect/") {
-            continue;
+/// 只使用与 service status 同源的配对链接。多网卡时 CLI 会同时打印多个地址，
+/// 服务恰好重启换端口时也不能把新令牌发给旧端口。
+fn find_link(text: &str, base: &str) -> Option<String> {
+    text.split_whitespace().find_map(|token| {
+        let (host, port, path) = split_url(token)?;
+        let code = path.strip_prefix("/auth/connect/")?;
+        if format!("http://{host}:{port}") != base
+            || code.is_empty()
+            || !code
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+        {
+            return None;
         }
-        let link = format!("http://{host}:{port}{path}");
-        if host == "127.0.0.1" {
-            return Some(link);
-        }
-        fallback.get_or_insert(link);
-    }
-    fallback
+        Some(format!("{base}{path}"))
+    })
 }
 
 fn port_of(url: &str) -> Option<String> {
@@ -927,6 +917,7 @@ enum ServerShell {
 /// 网络抖动、超时、响应格式变化都归 Unknown，避免误改配置把服务重启一遍。
 fn server_shell_state(backend: &Backend) -> ServerShell {
     let agent = ureq::AgentBuilder::new()
+        .redirects(0)
         .timeout(Duration::from_secs(10))
         .build();
     let body = serde_json::json!({
@@ -934,9 +925,8 @@ fn server_shell_state(backend: &Backend) -> ServerShell {
         "cwd": std::env::temp_dir().to_string_lossy(),
     })
     .to_string();
-    let resp = match agent
-        .post(&format!("{}/api/shell", backend.base))
-        .set("cookie", &backend.cookie)
+    let resp = match backend
+        .request(&agent, "POST", "/api/shell")
         .set("content-type", "application/json")
         .send_string(&body)
     {
@@ -954,8 +944,8 @@ fn server_shell_state(backend: &Backend) -> ServerShell {
     let deadline = Instant::now() + Duration::from_secs(8);
     loop {
         thread::sleep(Duration::from_millis(150));
-        let url = format!("{}/api/shell/{id}", backend.base);
-        let Ok(resp) = agent.get(&url).set("cookie", &backend.cookie).call() else {
+        let path = format!("/api/shell/{id}");
+        let Ok(resp) = backend.request(&agent, "GET", &path).call() else {
             return ServerShell::Unknown;
         };
         let text = resp.into_string().unwrap_or_default();
@@ -1345,44 +1335,13 @@ fn discover_inner() -> Result<Backend, String> {
     if auto_started {
         probe_ready(&base);
     }
-    let port = port_of(&base)
-        .ok_or_else(|| format!("`opencode service status` 给了地址但解析不出端口：{base}"))?;
     let pair = run(&["pair"]).map_err(|err| format!("`opencode pair` 执行失败：{err}"))?;
     // 解析失败时**不回显 pair 原文**：那是一枚 5 分钟有效的一次性配对链接，
     // 不能因为格式变化就把它写进 gui-error.log（后台每 5 秒重试会反复写）。
-    let link = find_link(&pair).ok_or_else(|| {
-        "`opencode pair` 输出里没有 /auth/connect/ 配对链接（原文已省略，避免配对链接落日志）"
-            .to_string()
+    let link = find_link(&pair, &base).ok_or_else(|| {
+        format!("`opencode pair` 没有返回与服务地址 {base} 匹配的配对链接")
     })?;
-
-    let agent = ureq::AgentBuilder::new()
-        .redirects(0)
-        .timeout(Duration::from_secs(10))
-        .build();
-
-    // 302 会被 ureq 当成正常响应返回（redirects(0)）；个别版本包成 Err(Status)，两种都取。
-    let raw = match agent.get(&link).set("accept", "text/html").call() {
-        Ok(resp) => resp.header("set-cookie").map(|v| v.to_string()),
-        Err(ureq::Error::Status(_, resp)) => resp.header("set-cookie").map(|v| v.to_string()),
-        Err(err) => return Err(format!("打开配对链接失败（{base}）：{err}")),
-    }
-    .ok_or_else(|| format!("配对链接没有返回 set-cookie（{base}）"))?;
-
-    let cookie = raw
-        .split(';')
-        .next()
-        .ok_or_else(|| "配对返回的 set-cookie 为空".to_string())?
-        .trim()
-        .to_string();
-    // 只比对 cookie 名，避免把凭据本身写进日志。
-    let cookie_name = cookie.split('=').next().unwrap_or("").to_string();
-    if !cookie.starts_with(&format!("opencode_session_{port}=")) {
-        return Err(format!(
-            "cookie 名与服务端口不匹配：期望 opencode_session_{port}=...，实际 {cookie_name}=..."
-        ));
-    }
-
-    Ok(Backend { base, cookie })
+    pairing::redeem(base, &link)
 }
 
 #[cfg(test)]
@@ -1479,10 +1438,7 @@ mod server_shell_probe_tests {
     }
 
     fn backend(base: String) -> Backend {
-        Backend {
-            base,
-            cookie: "opencode_session_1=x".to_string(),
-        }
+        Backend::from_token(base, "test-token")
     }
 
     /// 服务端 500（实测 failed to spawn pwsh.EXE 就是这条）必须判坏。
@@ -1882,20 +1838,23 @@ mod tests {
         assert_eq!(find_base(""), None);
     }
 
-    /// `opencode pair` 一次打印多条链接（回环 + 各网卡），要挑回环那条。
+    /// `opencode pair` 一次打印多条链接（回环 + 各网卡），要挑与服务地址匹配的那条。
     #[test]
-    fn find_link_prefers_loopback_among_many() {
+    fn find_link_matches_service_origin_among_many() {
         let text = "  http://10.10.10.36:4096/auth/connect/AAA\n  http://127.0.0.1:4096/auth/connect/BBB\n";
         assert_eq!(
-            find_link(text).as_deref(),
+            find_link(text, "http://127.0.0.1:4096").as_deref(),
             Some("http://127.0.0.1:4096/auth/connect/BBB")
         );
         // 通配地址归一成回环后也能用
         assert_eq!(
-            find_link("http://0.0.0.0:4096/auth/connect/CCC").as_deref(),
+            find_link("http://0.0.0.0:4096/auth/connect/CCC", "http://127.0.0.1:4096").as_deref(),
             Some("http://127.0.0.1:4096/auth/connect/CCC")
         );
-        assert_eq!(find_link("no link here"), None);
+        assert_eq!(find_link("no link here", "http://127.0.0.1:4096"), None);
+        assert_eq!(find_link(text, "http://127.0.0.1:4097"), None);
+        assert_eq!(find_link(text, "http://10.10.10.37:4096"), None);
+        assert_eq!(find_link("http://localhost:4096/auth/connect/", "http://127.0.0.1:4096"), None);
     }
 
     #[test]

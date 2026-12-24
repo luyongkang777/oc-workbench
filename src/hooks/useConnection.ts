@@ -89,7 +89,7 @@ export function useConnection(authStatus: AuthState['status']) {
    *
    * 探活失败只说明「此刻连不上」，真正能把状态拨回来的是让外壳重新配一次对
    * （`/api/reconnect` → `opencode service status` + `pair`）。以前这件事只挂在
-   * 「重试」按钮上，于是后端晚起、服务重开换了端口、配对 cookie 过期之后，
+   * 「重试」按钮上，于是后端晚起、服务重开换了端口、配对凭据过期之后，
    * 界面就一直停在「未连接」——「有时候打开一直是未连接」的根就在这。
    *
    * 节奏交给 connectionPolicy：第一次 1.2 秒后（先给外壳自己的 bootstrap 让路），

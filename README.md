@@ -26,8 +26,8 @@ OpenCode 工作台：Rust + WebView2 桌面外壳，内嵌前端，自带本地 
    **不是只认 PATH**：常见装法（bun/npm 的 `.cmd` shim、官方安装器）都不一定在 PATH 里，只认 PATH 会导致换台机器直接「未连接」。
 2. 执行 `opencode service status` 找服务；**服务没跑就自动 `opencode service start`**
    （后台拉起，最多等约 2 分半——比 opencode 自己的 2 分钟启动预算多留 30 秒；`service start` 幂等，已有服务时立刻返回，不会重复启动）
-3. 执行 `opencode pair` 拿一次性配对链接，用 `Accept: text/html` 换到 `Set-Cookie`
-4. 起本地 HTTP 服务（`127.0.0.1:<随机端口>`）：静态页面 + `/api` 反代（自动注入 cookie）
+3. 执行 `opencode pair` 获取一次性链接，请求 JSON 并用返回的令牌完成 Basic 认证。外壳先验证 `/api/info`，成功后才将服务标为已连接
+4. 起本地 HTTP 服务（`127.0.0.1:<随机端口>`）：静态页面 + `/api` 反代（自动注入配对凭据，兼容旧版同端口 Cookie）
    + `/local/fs/*` 本地文件通道（直接读磁盘，不经过 opencode；同一道 `x-oc-token` 门禁）
 5. WebView2 加载本地页面；页面通过 IPC 向外壳要 API token（token 不走 HTTP，外部进程拿不到）
 6. 项目清单也走 IPC：页面发 `oc:projects` 要清单、发 `oc:projects-save:<json>` 存清单，外壳落到
@@ -239,7 +239,8 @@ shell/          Rust 外壳（tao + wry / WebView2 + tiny_http）
   src/server.rs 路由、Host/token 校验、后端自愈
   src/proxy.rs  /api 反代（含 SSE 手写 flush）
   src/body.rs   请求体读取（10MB 上限 + 15s 超时）
-  src/auth.rs   定位 opencode（env→PATH→已知安装位置）+ 配对换 cookie（错误串里链接打码）
+  src/auth.rs   定位 opencode（env→PATH→已知安装位置）+ 选择同源配对链接（错误串里链接打码）
+  src/auth/pairing.rs 兑换一次性链接、验证服务、为上游请求添加认证头
   src/projects.rs 项目清单落盘（projects.json 原样读写，测试在 projects_tests.rs）
   src/draft.rs   输入框草稿落盘（按「项目::会话」一个文件，超过 200 份按最旧清理）
   src/update.rs 在线更新（清单解析/版本比较/下载校验/替换脚本）
@@ -263,7 +264,7 @@ docs/           接口实测笔记；RELEASING.md 是发版手册
 - 源码编辑：上限 2 MB；编码支持 UTF-8 / UTF-16LE / UTF-16BE / GBK（GBK 走 Windows 代码页 54936，
   dev 模式下 GB18030 四字节字符——emoji 等——不支持，会提示改用 UTF-8）；二进制文件仍只读
   保存时若文件已被别处改过（mtime 不一致）会提示重新加载，不会静默覆盖
-- 终端是「命令终端」，不是交互式 shell（PTY 的 WebSocket 需要额外 ticket，当前客户端只有 cookie）
+- 终端是「命令终端」，不是交互式 shell（PTY 的 WebSocket 需要额外 ticket）
 - Markdown 全文预览上限 1 MB（再大 react-markdown 自己会卡）：**超过 1 MB 默认停在源码分页模式**，
   手动点「预览」才会提示并保持源码，源码模式可看任意大小
 - 代码补全不依赖语言服务器：候选来自当前文件 + 同目录文件符号 + 关键字 + import 路径，**没有类型信息**（`obj.` 后给的是本文件符号，不是该对象真正的成员）；同目录索引限 40 个文件、单个 ≤128KB，跨目录符号不进候选；要类型级补全需接 LSP

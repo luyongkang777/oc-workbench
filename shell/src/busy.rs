@@ -46,23 +46,14 @@ pub fn spawn(backend: Arc<RwLock<Option<Backend>>>) {
             POLL_IDLE
         };
         std::thread::sleep(delay);
-        let count = match read_backend(&backend) {
-            Some((base, cookie)) => count_running(&base, &cookie).unwrap_or(0),
+        let current = backend.read().unwrap_or_else(|err| err.into_inner()).clone();
+        let count = match current {
+            Some(backend) => count_running(&backend).unwrap_or(0),
             // 后端没连上：不可能是「正在跑」，否则断线后黄灯会一直亮着。
             None => 0,
         };
         store(count);
     });
-}
-
-fn read_backend(backend: &Arc<RwLock<Option<Backend>>>) -> Option<(String, String)> {
-    let guard = match backend.read() {
-        Ok(guard) => guard,
-        Err(poisoned) => poisoned.into_inner(),
-    };
-    guard
-        .as_ref()
-        .map(|item| (item.base.clone(), item.cookie.clone()))
 }
 
 fn store(count: u32) {
@@ -74,19 +65,14 @@ fn store(count: u32) {
 ///
 /// 任何失败都返回 `None`（调用方按 0 处理）：黄灯亮错比不亮更烦人，
 /// 拿不到状态就当空闲。
-fn count_running(base: &str, cookie: &str) -> Option<u32> {
-    let url = format!(
-        "{base}/api/session?limit={LIMIT}&order=desc&parentID=null"
-    );
+fn count_running(backend: &Backend) -> Option<u32> {
+    let path = format!("/api/session?limit={LIMIT}&order=desc&parentID=null");
     let agent = ureq::AgentBuilder::new()
+        .redirects(0)
         .timeout(TIMEOUT)
         .timeout_connect(Duration::from_secs(2))
         .build();
-    let resp = agent
-        .get(&url)
-        .set("cookie", cookie)
-        .call()
-        .ok()?;
+    let resp = backend.request(&agent, "GET", &path).call().ok()?;
     let value: serde_json::Value = resp.into_json().ok()?;
     Some(count_in(&value))
 }

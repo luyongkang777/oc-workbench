@@ -1,17 +1,15 @@
-# OpenCode v2 API 实测笔记（v2.2.5）
+# OpenCode v2 API 实测笔记
 
-全部结论来自 2026-11-08 真实请求，服务地址 `http://127.0.0.1:28894`。
+最初于 2026-11-08 在 v2.2.5 上记录，服务地址为 `http://127.0.0.1:28894`。认证部分于 2026-12-24 复测更新。
 
-## 0. 认证（最关键）
+## 0. 配对与认证
 
-- 浏览器打开配对链接（**必须带 `Accept: text/html`**）：
-  `GET /auth/connect/<code>` → `302 Location: /` +
-  `Set-Cookie: opencode_session_<端口>=<token>; Max-Age=2592000; Path=/; HttpOnly; SameSite=Lax`
-- 不带 `Accept: text/html` 时返回 JSON：`{"token":"..."}`（这个 token 不能当 Bearer 用，实测三种头全 401）
-- 之后所有 `/api/*` 请求带 Cookie 即可，200。
-- cookie 名里的端口跟服务端口绑定，换端口就要重新配对。
-- 取配对链接：`opencode pair`（输出里 `http://127.0.0.1:<port>/auth/connect/...`）。
-- 结论：**自己的客户端在服务端取一次配对链接 → 拿 Set-Cookie → 代理层注入 Cookie**，前端不用管认证。
+1. 用 `opencode service status` 确认服务地址，从 `opencode pair` 输出中选取同源的一次性链接。
+2. 携带 `Accept: application/json` 请求 `GET /auth/connect/<code>`，不跟随重定向。读取返回的 `token` 或 `data.token`。
+3. 使用 HTTP Basic 认证，用户名为 `opencode`，密码为配对令牌。先请求 `GET /api/info`，确认返回 200 和 JSON 对象。REST、SSE 和后台探活共用该凭据。凭据只保存在外壳内存里。
+4. 如果旧服务直接下发 `opencode_session_<端口>` Cookie，只接受当前服务端口对应的非空值。服务换端口或凭据失效后重新配对。
+
+在 2.4.3、2.5.1、2.6.3 和 2.6.7 上均验证了 JSON 配对与 Basic 认证。旧版的 HTML 配对会通过 302 响应下发 Cookie。2.6.3 和 2.6.7 的 HTML 响应只跳转到 `/#pair=…`，依赖 `Set-Cookie` 的客户端会一直显示「未连接」。
 
 ## 1. 列目录 `GET /api/fs/list`
 

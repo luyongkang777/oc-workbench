@@ -43,7 +43,7 @@ static HEALING: AtomicBool = AtomicBool::new(false);
 
 #[derive(Clone)]
 pub struct Ctx {
-    /// 后端连接（base + cookie）；`None` 表示未连接，`/api/*` 直接回 502。
+    /// 后端连接（地址和配对凭据）；`None` 表示未连接，`/api/*` 直接回 502。
     ///
     /// 后台线程和 `/api/reconnect` 都会写它，所以必须是共享可变状态，
     /// 不能在启动时把 `base` 定死（那样后端晚起来就永远恢复不了）。
@@ -74,15 +74,9 @@ pub struct Ctx {
 }
 
 impl Ctx {
-    /// 读当前后端（base, cookie）。锁中毒也照常取数据，不能因为某次 panic 丢掉连接。
-    pub(crate) fn current_backend(&self) -> Option<(String, String)> {
-        let guard = match self.backend.read() {
-            Ok(guard) => guard,
-            Err(poisoned) => poisoned.into_inner(),
-        };
-        guard
-            .as_ref()
-            .map(|backend| (backend.base.clone(), backend.cookie.clone()))
+    /// 读连接快照，发上游请求前释放锁。
+    pub(crate) fn current_backend(&self) -> Option<Backend> {
+        self.backend.read().unwrap_or_else(|err| err.into_inner()).clone()
     }
 }
 
@@ -102,7 +96,7 @@ fn has_backend(state: &Arc<RwLock<Option<Backend>>>) -> bool {
     }
 }
 
-/// 当前上游地址（用于「只清掉我判定过的那条连接」）。
+/// 当前上游地址，用于回复页面的状态和重连请求。
 fn backend_base(state: &Arc<RwLock<Option<Backend>>>) -> Option<String> {
     match state.read() {
         Ok(guard) => guard.as_ref().map(|backend| backend.base.clone()),
@@ -121,24 +115,14 @@ fn last_error_text(slot: &Arc<Mutex<Option<String>>>) -> Option<String> {
     }
 }
 
-/// 清掉当前连接（上游确定不可用 / cookie 已失效）。只清 `expected` 那一条，避免误伤。
-///
-/// 传 `None` 表示「不管现在是哪条都清」。
-fn clear_backend(state: &Arc<RwLock<Option<Backend>>>, expected: Option<&str>) {
-    let write = |slot: &mut Option<Backend>| {
-        let same = match (expected, slot.as_ref()) {
-            (None, _) => true,
-            (Some(base), Some(backend)) => backend.base == base,
-            (Some(_), None) => false,
-        };
-        if same {
-            *slot = None;
-        }
-    };
-    match state.write() {
-        Ok(mut slot) => write(&mut slot),
-        Err(poisoned) => write(&mut poisoned.into_inner()),
+/// 只清除发出失败请求时的配对。手动重连可能已经在相同端口换了凭据。
+fn clear_backend(state: &Arc<RwLock<Option<Backend>>>, failed: &Backend) -> bool {
+    let mut slot = state.write().unwrap_or_else(|err| err.into_inner());
+    if slot.as_ref().is_some_and(|current| current.same_pairing(failed)) {
+        *slot = None;
+        return true;
     }
+    false
 }
 
 /// 记录「最近一次连接失败的原因」；成功时传 None 清空。
@@ -153,7 +137,7 @@ fn set_last_error(slot: &Arc<Mutex<Option<String>>>, error: Option<String>) {
 /// （后台重试和手动重连共用这个入口）。
 ///
 /// 写状态必须发生在锁内：否则两个并发 discover 的结果可能以相反顺序落盘，
-/// 留下一个已经被后一次 pair 顶掉的旧 cookie。
+/// 留下一个已经被后一次 pair 顶掉的旧凭据。
 fn connect_once(
     state: &Arc<RwLock<Option<Backend>>>,
     last_error: &Arc<Mutex<Option<String>>>,
@@ -243,57 +227,36 @@ pub fn spawn_bootstrap(
 /// 上游是否还在服务：一次短探活，**有状态码就算活着**（端口在应答，只是不认这个请求）。
 ///
 /// 只在「刚才那个请求真的失败了」之后调用，用来区分「后端死了」和「这一个请求出问题」。
-fn upstream_alive(base: &str, state: &Arc<RwLock<Option<Backend>>>) -> bool {
-    let cookie = match state.read() {
-        Ok(guard) => guard.as_ref().map(|backend| backend.cookie.clone()),
-        Err(poisoned) => poisoned
-            .into_inner()
-            .as_ref()
-            .map(|backend| backend.cookie.clone()),
-    };
-    let Some(cookie) = cookie else {
-        return false;
-    };
+fn upstream_alive(backend: &Backend) -> bool {
     let agent = ureq::AgentBuilder::new()
+        .redirects(0)
         .timeout(ALIVE_TIMEOUT)
         .build();
-    match agent
-        .get(&format!("{base}/api/info"))
-        .set("cookie", &cookie)
-        .call()
-    {
-        Ok(_) => true,
-        Err(ureq::Error::Status(_, _)) => true,
-        Err(_) => false,
+    matches!(
+        backend.request(&agent, "GET", "/api/info").call(),
+        Ok(_) | Err(ureq::Error::Status(_, _))
+    )
+}
+
+/// 401 或短探活确认失败时，只有第一个清掉旧配对的请求需要重连。
+pub(crate) fn invalidate(ctx: &Ctx, failed: &Backend) {
+    if clear_backend(&ctx.backend, failed) {
+        set_last_error(&ctx.last_error, Some("后端连接已失效，正在自动重连".to_string()));
+        crate::append_log("[auth] 连接失效，自动重新发现后端\n");
+        spawn_bootstrap(ctx.backend.clone(), ctx.last_error.clone());
     }
 }
 
-/// 上游不可用时的自愈入口：清掉死掉的连接，再把后台发现线程拉起来。
-///
-/// `suspect` 传 `Some(base)` 表示「这一个请求失败，怀疑这条连接死了」——先在后台
-/// 短探活确认，确认不了就只清这一条并重连；
-/// 传 `None` 表示已经确定失效（例如上游回了 401，配对 cookie 过期），直接清掉重连。
-///
-/// 为什么要先确认：单个请求超时、请求体读失败、SSE 被客户端断开，都不代表后端死了。
-/// 一有错误就重新配对会让正在用的连接反复抖动，还会白白消耗一次性链接。
-pub(crate) fn heal(ctx: &Ctx, suspect: Option<String>) {
+/// 单个请求超时不代表服务不可用。仅在后台短探活也失败时才重新配对。
+pub(crate) fn check_connection(ctx: &Ctx, failed: Backend) {
     if HEALING.swap(true, Ordering::SeqCst) {
         return;
     }
-    let state = ctx.backend.clone();
-    let last_error = ctx.last_error.clone();
+    let ctx = ctx.clone();
     thread::spawn(move || {
-        // 同样的道理：探活/重连里出任何意外，闸门也要自己放开。
         let _healing = FlagGuard(&HEALING);
-        let dead = match suspect.as_deref() {
-            None => true,
-            Some(base) => !upstream_alive(base, &state),
-        };
-        if dead {
-            clear_backend(&state, suspect.as_deref());
-            set_last_error(&last_error, Some("后端连接已失效，正在自动重连".to_string()));
-            crate::append_log("[auth] 连接失效，自动重新发现后端\n");
-            spawn_bootstrap(state, last_error);
+        if !upstream_alive(&failed) {
+            invalidate(&ctx, &failed);
         }
     });
 }
@@ -750,7 +713,7 @@ fn shell_state(request: tiny_http::Request, ctx: &Ctx) {
         let _ = json_error(request, 405, "只支持 GET /api/state");
         return;
     }
-    let base = ctx.current_backend().map(|(base, _)| base);
+    let base = backend_base(&ctx.backend);
     let error = match ctx.last_error.lock() {
         Ok(guard) => guard.clone(),
         Err(poisoned) => poisoned.into_inner().clone(),

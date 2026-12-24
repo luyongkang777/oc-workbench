@@ -1,4 +1,4 @@
-//! `/api/*` 反向代理：转发到本地 opencode 服务，注入认证 cookie。
+//! `/api/*` 反向代理：转发到本地 opencode 服务，注入配对凭据。
 
 use std::io::Read;
 use std::time::Duration;
@@ -10,7 +10,7 @@ use crate::server::{json_error, Ctx};
 
 pub fn proxy(request: tiny_http::Request, ctx: &Ctx, path: &str, url: &str) {
     // 后端不可用（未安装/认证失败）时页面仍要能打开，`/api/*` 统一 502 + JSON。
-    let Some((base, cookie)) = ctx.current_backend() else {
+    let Some(backend) = ctx.current_backend() else {
         let _ = json_error(
             request,
             502,
@@ -28,7 +28,7 @@ pub fn proxy(request: tiny_http::Request, ctx: &Ctx, path: &str, url: &str) {
         .split_once('?')
         .map(|(_, rest)| format!("?{rest}"))
         .unwrap_or_default();
-    let target = format!("{base}{path}{query}");
+    let target = format!("{path}{query}");
     let has_body = method != "GET" && method != "HEAD";
 
     let mut request = request;
@@ -70,14 +70,14 @@ pub fn proxy(request: tiny_http::Request, ctx: &Ctx, path: &str, url: &str) {
     // SSE 是无限长的响应：`.timeout()` 是整请求 deadline，会把长连接在 600 秒时掐断，
     // 所以 /api/event 单独用只设连接超时的 agent。
     let is_sse = path == "/api/event" || path.starts_with("/api/event/");
-    let builder = ureq::AgentBuilder::new();
+    let builder = ureq::AgentBuilder::new().redirects(0);
     let agent = if is_sse {
         builder.timeout_connect(Duration::from_secs(10)).build()
     } else {
         builder.timeout(Duration::from_secs(600)).build()
     };
 
-    let mut call = agent.request(&method, &target).set("cookie", &cookie);
+    let mut call = backend.request(&agent, &method, &target);
     for (name, value) in &forwarded {
         call = call.set(name, value);
     }
@@ -92,9 +92,9 @@ pub fn proxy(request: tiny_http::Request, ctx: &Ctx, path: &str, url: &str) {
     match result {
         Ok(resp) => relay(request, resp),
         Err(ureq::Error::Status(401, _)) => {
-            // 认证过期（配对 cookie 通常 30 天，或上游重启换了会话）：清掉旧连接，
+            // 认证过期（或上游重启换了会话）：清掉旧连接，
             // 让后台重新配对。以前这里只回一句「请点击重试」，用户不点就一直红着。
-            crate::server::heal(ctx, None);
+            crate::server::invalidate(ctx, &backend);
             let _ = request.respond(
                 Response::from_string("401 认证失效，正在自动重新连接")
                     .with_status_code(401),
@@ -104,9 +104,7 @@ pub fn proxy(request: tiny_http::Request, ctx: &Ctx, path: &str, url: &str) {
         Err(err) => {
             // 上游连不上：常见于 opencode 服务重启后换了端口。让后台短探活确认一次，
             // 确认真的断了才清连接并重新 discover —— 单个请求超时不该打断一条活连接。
-            if let Some((base, _)) = ctx.current_backend() {
-                crate::server::heal(ctx, Some(base));
-            }
+            crate::server::check_connection(ctx, backend);
             let text = format!("未连接：上游服务不可用（{err}）");
             let _ = json_error(request, 502, &text);
         }

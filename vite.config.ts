@@ -14,7 +14,10 @@ import { localPurgePlugin } from './scripts/dev-local-purge.mjs'
 import { localRulesPlugin } from './scripts/dev-local-rules.mjs'
 import { localRemotePlugin } from './scripts/dev-local-remote.mjs'
 import { localProjectsPlugin } from './scripts/dev-local-projects.mjs'
+import { prepareProxyRequest, redeemPair, type DevAuth } from './scripts/dev-opencode'
 import { exec } from 'node:child_process'
+import { homedir } from 'node:os'
+import { delimiter, join } from 'node:path'
 import { readFileSync } from 'node:fs'
 import { promisify } from 'node:util'
 
@@ -29,52 +32,22 @@ const FALLBACK_TARGET = 'http://127.0.0.1:28894'
  * 会拖住 dev server 启动）。
  */
 const OVERRIDE_TARGET = process.env.OC_WORKBENCH_TARGET?.trim() ?? ''
-const PAIR_LINK_RE = /http:\/\/127\.0\.0\.1:(\d+)\/auth\/connect\/[A-Za-z0-9_-]+/
-/** 配对链接请求的超时：对端不收连接时不能让 dev server 启动卡死。 */
-const PAIR_FETCH_TIMEOUT_MS = 10_000
-
-type Auth = { cookie: string; target: string }
-
-/**
- * 自动完成 opencode 认证：
- * opencode pair 拿到一次性配对链接 → 带 Accept: text/html 请求 → 从 Set-Cookie 取 session token。
- * 失败时降级为无 cookie（前端会显示「未连接」），但 dev server 必须还能起来。
- */
-async function resolveAuth(): Promise<Auth> {
-  if (OVERRIDE_TARGET) {
-    console.log(`[oc-workbench] 使用指定上游：${OVERRIDE_TARGET}（跳过 pair）`)
-    return { cookie: '', target: OVERRIDE_TARGET }
-  }
+async function resolveAuth(): Promise<DevAuth> {
+  if (OVERRIDE_TARGET) return { target: OVERRIDE_TARGET, passThroughAuth: true }
   try {
+    // Finder 和部分 Windows 安装方式没有把官方 CLI 目录写入 PATH。
+    const path = [process.env.PATH, join(homedir(), '.opencode', 'bin')].filter(Boolean).join(delimiter)
     const { stdout, stderr } = await execAsync('opencode pair', {
       timeout: 20000,
       windowsHide: true,
-    })
-    const text = `${stdout}\n${stderr ?? ''}`
-    const match = PAIR_LINK_RE.exec(text)
-    if (!match) throw new Error('没有解析到配对链接')
-
-    const port = match[1]
-    const link = match[0]
-    const res = await fetch(link, {
-      headers: { accept: 'text/html' },
-      redirect: 'manual',
-      signal: AbortSignal.timeout(PAIR_FETCH_TIMEOUT_MS),
-    })
-    const raw =
-      (typeof res.headers.getSetCookie === 'function' ? res.headers.getSetCookie()[0] : undefined) ??
-      res.headers.get('set-cookie') ??
-      ''
-    const m = new RegExp(`(opencode_session_${port})=([^;]+)`).exec(raw)
-    if (!m) throw new Error(`Set-Cookie 里没有 opencode_session（status=${res.status}）`)
-
-    console.log(`[oc-workbench] 已配对 OpenCode 服务：http://127.0.0.1:${port}`)
-    return { cookie: `${m[1]}=${m[2]}`, target: `http://127.0.0.1:${port}` }
+      env: { ...process.env, PATH: path },
+    }).catch(() => { throw new Error('无法执行 opencode pair') })
+    const auth = await redeemPair(`${stdout}\n${stderr}`)
+    console.log(`[oc-workbench] 已配对 OpenCode 服务：${auth.target}`)
+    return auth
   } catch (err) {
-    console.warn(
-      `[oc-workbench] 自动认证失败：${(err as Error).message}；先按无认证启动，界面会显示未连接`,
-    )
-    return { cookie: '', target: FALLBACK_TARGET }
+    console.warn(`[oc-workbench] 自动认证失败：${(err as Error).message}，先按无认证启动`)
+    return { target: FALLBACK_TARGET }
   }
 }
 
@@ -82,7 +55,7 @@ export default defineConfig(async ({ command, isPreview }) => {
   // 只有 dev server 才参与配对：build / preview（command 也是 serve）走配对会白白
   // 消耗一次性链接，构建机上没装 opencode 时还会打印误导性告警。
   const shouldPair = command === 'serve' && !isPreview
-  const auth: Auth = shouldPair ? await resolveAuth() : { cookie: '', target: FALLBACK_TARGET }
+  const auth: DevAuth = shouldPair ? await resolveAuth() : { target: FALLBACK_TARGET }
 
   return {
     // 构建产物用相对路径：同一个 exe 要在不同前缀下工作（`/u/<id>/`）。
@@ -143,22 +116,8 @@ export default defineConfig(async ({ command, isPreview }) => {
           changeOrigin: true,
           ws: true,
           configure: (proxy: any) => {
-            // dev 没有外壳的 token 门禁（/api 直连 opencode，用 cookie 认证），
-            // x-oc-token 是工作台私有头，别顺着代理泄漏给上游。
-            proxy.on('proxyReq', (proxyReq: any) => {
-              proxyReq.removeHeader('x-oc-token')
-              // 浏览器给同源 POST 带的 Origin 是 5273，opencode 会当跨站拒掉（401）
-              proxyReq.removeHeader('origin')
-              proxyReq.removeHeader('referer')
-              if (auth.cookie) proxyReq.setHeader('cookie', auth.cookie)
-            })
-            proxy.on('proxyReqWs', (proxyReq: any) => {
-              proxyReq.removeHeader('x-oc-token')
-              // 浏览器给同源 POST 带的 Origin 是 5273，opencode 会当跨站拒掉（401）
-              proxyReq.removeHeader('origin')
-              proxyReq.removeHeader('referer')
-              if (auth.cookie) proxyReq.setHeader('cookie', auth.cookie)
-            })
+            proxy.on('proxyReq', (req: any) => prepareProxyRequest(req, auth))
+            proxy.on('proxyReqWs', (req: any) => prepareProxyRequest(req, auth))
             // SSE 不能被缓冲；只改头，绝对不要 flushHeaders（会把上游 content-type 吃掉）
             proxy.on('proxyRes', (proxyRes: any) => {
               if (String(proxyRes.headers['content-type'] ?? '').includes('text/event-stream')) {
